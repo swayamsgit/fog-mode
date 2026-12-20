@@ -152,7 +152,9 @@ function render(est, p, d) {
   if (state.walking) {
     const left = Math.round(state.walking.startedAt + changeMin - state.now);
     $('walk').classList.add('on');
-    $('walk').textContent = left > 0 ? `Walking · ${left} min left` : 'On the platform';
+    $('walk').textContent = left > 0
+      ? (state.now > deadlineAt ? `Too late · ${left} min left` : `Walking · ${left} min left`)
+      : 'On the platform';
   }
 
   $('mEta').textContent = hhmm(est.eta);
@@ -239,7 +241,7 @@ function drawLine(ctx, W, H) {
     ctx.strokeStyle = here ? 'rgba(220,236,244,.75)' : 'rgba(150,180,195,.28)';
     ctx.beginPath(); ctx.moveTo(px, sy - 3); ctx.lineTo(px, sy + 3); ctx.stroke();
     ctx.fillStyle = here ? 'rgba(220,236,244,.9)' : 'rgba(140,170,185,.5)';
-    ctx.fillText(code, px, sy + 14);
+    ctx.fillText(code, Math.min(W - padR - 8, Math.max(padL + 8, px)), sy + 14);
   });
 
   const rt = Math.min(runEnd, Math.max(runStart, state.now));
@@ -344,14 +346,15 @@ function drawLine(ctx, W, H) {
   gate(JOURNEY.leg2Dep, 'rgba(190,220,235,.8)', narrow ? `${hhmm(JOURNEY.leg2Dep)}` : `${leg2().name} ${hhmm(JOURNEY.leg2Dep)}`, 'left');
 
   // now
+  const nowX = Math.min(W - padR, Math.max(padL, x(state.now)));
   ctx.setLineDash([3, 4]);
   ctx.strokeStyle = 'rgba(226,236,241,.26)';
-  ctx.beginPath(); ctx.moveTo(x(state.now), plotTop - 6); ctx.lineTo(x(state.now), baseY); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(nowX, plotTop - 6); ctx.lineTo(nowX, baseY); ctx.stroke();
   ctx.setLineDash([]);
   ctx.fillStyle = 'rgba(226,236,241,.55)';
   ctx.font = mono(9);
   ctx.textAlign = 'left';
-  ctx.fillText('now', x(state.now) + 5, plotTop - 10);
+  ctx.fillText('now', Math.min(W - padR - 24, nowX + 5), plotTop - 10);
 
   // the station you change at
   ctx.textAlign = 'center';
@@ -389,7 +392,7 @@ function drawLine(ctx, W, H) {
   ctx.textAlign = 'right';
   ctx.font = mono(9);
   ctx.fillStyle = 'rgba(242,192,146,.85)';
-  ctx.fillText('the amber part of the curve is the chance you miss it', W - padR, baseY - 14);
+  ctx.fillText(narrow ? 'amber = you miss it' : 'the amber part of the curve is the chance you miss it', W - padR, baseY - 14);
 }
 
 /* ---------------------------------------------------------------- fog */
