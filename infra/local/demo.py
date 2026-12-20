@@ -16,10 +16,14 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 
 os.environ.setdefault("AWS_ACCESS_KEY_ID", "local")
 os.environ.setdefault("AWS_SECRET_ACCESS_KEY", "local")
 os.environ.setdefault("AWS_DEFAULT_REGION", "ap-south-1")
+# Powertools logs JSON to stdout. That is right in CloudWatch and wrong in a screen recording, so
+# it is off unless --verbose is passed. The stack still runs; only the log lines are silenced.
+os.environ.setdefault("POWERTOOLS_LOG_LEVEL", "CRITICAL")
 os.environ.setdefault("FOGMODE_NOW", "1000000")
 
 import boto3  # noqa: E402
@@ -43,7 +47,15 @@ TICKS = 80
 START = 1_000_000
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    ap = argparse.ArgumentParser(description="The whole AWS path, locally, with no AWS account.")
+    ap.add_argument("--pace", type=float, default=0.0,
+                    help="seconds to wait between ticks, for a screen recording (e.g. 0.3)")
+    ap.add_argument("--verbose", action="store_true", help="show the structured logs too")
+    args = ap.parse_args(argv)
+    if args.verbose:
+        os.environ["POWERTOOLS_LOG_LEVEL"] = "INFO"
     with mock_aws():
         from create_tables import create
         create("")
@@ -102,6 +114,8 @@ def main() -> int:
             feed_txt = "--" if scripted is None else f"{scripted:.0f}"
             print(f"{i:>4} {feed_txt:>6} {eta_txt:>6} {sigma_txt:>5} {conf_txt:>5} "
                   f"{float(item['lastP']) * 100:>5.0f}%  {verdict}")
+            if args.pace:
+                time.sleep(args.pace)
             if out["alertsSent"]:
                 print(f"{'':>4} -> SNS published: {out['alertsSent']}")
 
@@ -124,7 +138,9 @@ def main() -> int:
         body = json.loads(read["body"])
         print(f"\nledger entries: {len(body['alerts'])}  |  SNS messages on the queue: {len(messages)}")
         for message in messages:
-            print("  alert:", json.loads(message["Body"])["Message"][:150], "...")
+            print("  SNS alert delivered to the subscriber:")
+            for line in json.loads(message["Body"])["Message"].split(". "):
+                print("   ", line.strip().rstrip(".") + ".")
 
         failures = []
         if not alerts:
@@ -146,4 +162,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

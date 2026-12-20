@@ -87,6 +87,22 @@ so a retry cannot append the same alert twice. If the SNS publish itself fails, 
 released (`REMOVE lastAlertAt`) and the invocation raises, so the retry can send it properly rather
 than silently swallowing it.
 
+## Reproduce it in two minutes
+
+This is the whole thing, from a fresh clone, with nothing installed and no AWS account. It takes
+about twenty seconds end to end.
+
+```bash
+git clone https://github.com/swayamsgit/fog-mode && cd fog-mode/infra
+python3 -m venv .venv && . .venv/bin/activate
+pip install -q -r requirements-dev.txt
+python local/demo.py --pace 0.3     # --pace is only so it reads well on screen
+```
+
+It finishes with `OK: 3 alerts, 7 stale holds, every gate respected`, and the three alerts are
+printed in full, each naming the next service: `Next services from KOTA: Golden Temple Mail 01:35,
+Paschim Express 03:10, Swaraj Express 04:25.`
+
 ## Run it with no AWS account
 
 ```bash
