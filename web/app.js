@@ -240,7 +240,9 @@ function render(est, p, d) {
   const alts = nextServices(mins(leg2().dep), 3);
   $('footNext').innerHTML =
     `<span class="miss"><b>${leg2().name} ${hhmm(JOURNEY.leg2Dep)}</b></span>` +
-    alts.map((s) => `<span><b>${s.name} ${s.dep}</b><i class="delta">Delhi ${s.stops.NDLS} · +${fmtGap(mins(s.stops.NDLS) - delhi)}</i></span>`).join('');
+    (alts.length
+      ? alts.map((s) => `<span><b>${s.name} ${s.dep}</b><i class="delta">Delhi ${s.stops.NDLS} · +${fmtGap(mins(s.stops.NDLS) - delhi)}</i></span>`).join('')
+      : '<span class="delta">no later service from Kota tonight</span>');
 
   if (state.alertShown) {
     $('alertTag').hidden = false;
@@ -305,19 +307,26 @@ function facts(est, p, d) {
 function answer(q, f) {
   const t = String(q || '').toLowerCase();
   const yes = f.miss < 50;
+  const n0 = f.next[0];
+  const none = 'There is no later service from this station tonight, so missing this one means tomorrow.';
+  if (!n0 && /miss|next|after|later|instead|what do i do|now/.test(t)) {
+    return `This is the last connection tonight: ${f.missed}. ${none} What I can still tell you: the platform walk is <b>${f.walk} min</b> and the deadline is <b>${f.deadline}</b>.`;
+  }
   if (/fly|flight|plane|air|bus|coach/.test(t)) {
-    return `No flight or road data in this build, so I will not pretend to compare them. In the data I do have: ${f.leg2} leaves ${f.station} at <b>${f.departure}</b>, the next is <b>${f.next[0].name} ${f.next[0].dep}</b> reaching New Delhi <b>${f.next[0].delhi}</b>.`;
+    const tail = n0 ? `the next is <b>${n0.name} ${n0.dep}</b> reaching New Delhi <b>${n0.delhi}</b>` : 'and there is no later service tonight';
+    return `No flight or road data in this build, so I will not pretend to compare them. In the data I do have: ${f.leg2} leaves ${f.station} at <b>${f.departure}</b>, ${tail}.`;
   }
   if (/cab|taxi|uber|ola|drive|road/.test(t)) {
     return `No road or taxi data in this build, so I will not guess at one. What I can tell you: the platform walk is <b>${f.walk} min</b>, you have to be on platform ${f.platformTo} by <b>${f.deadline}</b>, and you have <b>${f.minutesToAct} min</b> to act.`;
   }
   if (/miss|next|after|later|instead/.test(t)) {
-    return `If you miss ${f.missed}, the next from ${f.station} is <b>${f.next[0].name} ${f.next[0].dep}</b>, New Delhi <b>${f.next[0].delhi}</b>, ${f.next[0].gap} later than ${f.leg2}. After that: ${f.next.slice(1).map((s) => `${s.name} ${s.dep} · Delhi ${s.delhi} (${s.gap})`).join(', ')}.`;
+    const after = f.next.slice(1).map((s) => `${s.name} ${s.dep} · Delhi ${s.delhi} (${s.gap})`).join(', ');
+    return `If you miss ${f.missed}, the next from ${f.station} is <b>${n0.name} ${n0.dep}</b>, New Delhi <b>${n0.delhi}</b>, ${n0.gap} later than ${f.leg2}.` + (after ? ` After that: ${after}.` : ' Nothing after that tonight.');
   }
   if (/make|catch|still|will i/.test(t)) {
     return yes
       ? `Yes, on this reading: <b>${f.miss}%</b> chance you miss it. The train is due <b>${f.arrival}</b> ± ${f.spread} min, the walk is <b>${f.walk} min</b>, so be on platform ${f.platformTo} by <b>${f.deadline}</b>. You have <b>${f.minutesToAct} min</b> to act.`
-      : `Probably not: <b>${f.miss}%</b> of the arrival lands after the deadline. Due <b>${f.arrival}</b> ± ${f.spread}, walk <b>${f.walk} min</b>, on platform ${f.platformTo} by <b>${f.deadline}</b>. You have <b>${f.minutesToAct} min</b> to act. Next service: <b>${f.next[0].name} ${f.next[0].dep}</b>.`;
+      : `Probably not: <b>${f.miss}%</b> of the arrival lands after the deadline. Due <b>${f.arrival}</b> ± ${f.spread}, walk <b>${f.walk} min</b>, on platform ${f.platformTo} by <b>${f.deadline}</b>. You have <b>${f.minutesToAct} min</b> to act.` + (n0 ? ` Next service: <b>${n0.name} ${n0.dep}</b>.` : ` ${none}`);
   }
   if (/how long|time left|minutes/.test(t)) {
     return `You have <b>${f.minutesToAct} min</b> before you have to be on platform ${f.platformTo}, and the train leaves at <b>${f.departure}</b>.`;
@@ -333,10 +342,11 @@ function answer(q, f) {
   }
   if (/what do i do|now|help/.test(t)) {
     if (f.minutesToAct <= 0) {
-      return `Too late for the platform: ${f.leg2} went at <b>${f.departure}</b> and the deadline was ${f.deadline}. Next is <b>${f.next[0].name} ${f.next[0].dep}</b>, New Delhi <b>${f.next[0].delhi}</b>, ${f.next[0].gap} later.`;
+      return `Too late for the platform: ${f.leg2} went at <b>${f.departure}</b> and the deadline was ${f.deadline}. ` +
+        (n0 ? `Next is <b>${n0.name} ${n0.dep}</b>, New Delhi <b>${n0.delhi}</b>, ${n0.gap} later.` : none);
     }
     return f.miss >= POLICY.riskThreshold
-      ? `Move: <b>${f.minutesToAct} min</b> to be on platform ${f.platformTo} by ${f.deadline}. If you miss it, ${f.next[0].name} at ${f.next[0].dep} gets you to Delhi at ${f.next[0].delhi}.`
+      ? `Move: <b>${f.minutesToAct} min</b> to be on platform ${f.platformTo} by ${f.deadline}. ` + (n0 ? `If you miss it, ${n0.name} at ${n0.dep} gets you to Delhi at ${n0.delhi}.` : none)
       : `Stay put for now: <b>${f.minutesToAct} min</b> of slack, and the reading is ${f.miss}% miss. Re-check at ${hhmm(state.now + Math.max(1, Math.round(f.minutesToAct / 3)))}.`;
   }
   return `I can answer four things about this connection: whether you still make it, what is next if you miss it, the platform change here, and how long you have. I cannot see roads, taxis or other stations in this build, so I will not invent them.`;
