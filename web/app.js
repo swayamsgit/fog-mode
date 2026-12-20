@@ -232,6 +232,8 @@ function render(est, p, d) {
   band.style.width = `${Math.max(0.6, hi - lo)}%`;
   band.style.opacity = level === 'clear' ? '0.45' : '1';
   $('nowMark').style.left = `${pos(state.now)}%`;
+  const am = $('alertMark');
+  if (state.alertShown) { am.hidden = false; am.style.left = `${pos(state.alertShown.at)}%`; } else { am.hidden = true; }
   $('depMark').style.left = `${pos(JOURNEY.leg2Dep)}%`;
   $('stripNote').textContent = `${Math.round(p * 100)}% of the arrival lands after the departure`;
 
