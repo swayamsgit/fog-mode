@@ -78,11 +78,7 @@ Open `localhost:8080`. No keys, no backend, no build step.
 
 ## AWS wiring
 
-The page decides risk while the tab is open. The stack in `infra/`, `services/connection/` and `sam/` keeps deciding after it closes: an **EventBridge** rule ticks every minute, a **Lambda** evaluates every watched journey against the same policy the page runs, **DynamoDB** holds the journey and the alert ledger that makes dedupe work, and **SNS** sends the one alert worth sending.
-
-`services/connection/policy.py` is a port of `web/engine.js`, not a second opinion: the same 660 seeded update streams run through both and every alert tick has to match, plus two full per-tick traces. Dedupe is a DynamoDB conditional write, so two concurrent ticks cannot both send.
-
-**Read [`docs/aws.md`](docs/aws.md)** for the architecture, the local demo (`make demo` stands up DynamoDB, SNS and an SQS subscriber with no AWS account and reads real alerts off the queue) and the tests. That document is the entry point for the cloud half of this entry.
+The page decides risk while the tab is open. The always-on half is in `services/connection` and `infra/`: an EventBridge rule every minute, a Lambda that evaluates every watched journey against the same policy, DynamoDB for journey state and the alert ledger that makes the dedupe work, and SNS for the alert. The server policy is the page's policy, checked rather than assumed: the same 660 update streams run through both implementations and every alert has to land on the same tick. There is no AWS account behind this project, so nothing is deployed to AWS. `python infra/local/demo.py` runs the whole path locally and the alerts arrive through the real SNS API. Details, commands, and what is and is not proven: [`docs/aws.md`](docs/aws.md).
 
 ## Next
 
