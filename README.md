@@ -1,121 +1,70 @@
 # Fog Mode
 
-Fog risk along a north India highway corridor, hour by hour, and the one departure that keeps you out of it.
+Two trains, one connection, and a system that has to decide when to interrupt you.
 
 **Live demo: [fog-mode.pages.dev](https://fog-mode.pages.dev)**
 
-![Fog Mode, Delhi to Ludhiana at 20:00](docs/screenshot-corridor.png)
+![Fog Mode, connection risk](docs/screenshot-connection.png)
 
-The screen is the corridor itself: the route is lit segment by segment with the risk at the hour you would reach it, the leave-by time sits over the terrain, and the strip along the bottom is the whole night in one frame. The share card has its own link, [fog-mode.pages.dev/#card](https://fog-mode.pages.dev/#card).
+You enter both legs of a journey. Fog Mode watches the first leg's running status, works out how long the change actually takes at your interchange, and decides whether the connection is at risk — and when an alert is worth sending while the updates are patchy.
 
-Every winter the Indo-Gangetic plain loses mornings to radiation fog. The warning a driver gets is one number for a whole district. Fog Mode scores the corridor instead: it takes your route, samples it every 15 km, and asks what the air is doing at the hour you would actually reach each point. The result is a route that goes red where the fog sits, and a leave-by time that keeps you out of it.
+## The hard part, and where it lives
 
-## What it does
+A delay threshold is the wrong answer, because a delay number is only as good as the last update, and the update stream is the thing that fails. This is the part the product is built around, and it is all on the page.
 
-- **Corridor, not district.** The route is sampled at 23 points. Each point is scored at its own arrival time, so a 6 am departure is scored against 6 am conditions at km 20 and 9 am conditions at km 300.
-- **Leave-by.** One line: leave at 09:00 and exposure drops from 77% to 0%.
-- **Corridor strip.** Kilometres down the y axis, hours across the x axis, red where the fog sits. Click any hour to move the departure and the map repaints.
-- **Bulletin vs corridor.** The same model collapsed to one grid point at the district centre, next to the corridor's worst point, with the gap in points. This is the argument the project makes: a single district number can read 3% while a stretch of the corridor reads 77%.
-- **Share card.** Renders a 1080x1350 PNG of the night for a route, ready to send on WhatsApp.
-- **Drivers on screen.** Dew point spread, wind and cloud at the worst point, plus an indicative visibility.
-
-## How the risk is computed
-
-Radiation fog forms when the ground cools the air to its dew point overnight under light wind and a clear sky. Fog Mode scores those four conditions at every sample point and every hour, each as a factor from 0 to 1, and multiplies them:
-
-| Term | What it is | Shape |
-| --- | --- | --- |
-| Saturation | Dew point spread `T - Td` | logistic `1 / (1 + exp((spread - 1.5) / 0.75))`: 50% at 1.5 °C, ~88% at 0 °C, ~4% at 4 °C |
-| Wind | 10 m wind, km/h | 0.8 below 1 km/h (calm gives dew, not deep fog), 1.0 from 1 to 8, then `1 - (w - 8) / 16`, floored at 0.04 as mixing breaks the layer up |
-| Cloud | Total cloud cover, % | `(85 - cloud) / 85`, floored at 0.04; a clear sky lets the surface radiate |
-| Night | Cooling accumulated since sunset | ramps 0 to 1 over the 5.5 hours after sunset, and burns off within 3 hours of sunrise |
-
-`risk = 100 × (saturation × wind × cloud × night) ^ 0.8`
-
-Drizzle under light wind wets the air and lifts the score (`raw × 1.25 + 0.04`, capped at 1). Bands: clear under 20, mist 20 to 40, fog 40 to 60, dense fog 60 to 80, severe above 80. Indicative visibility is Koschmieder-shaped, `1000 × exp(-0.05 × (risk - 25))` metres, floored at 30 m.
-
-The model is deliberately transparent: no black box, no random number, every factor visible in the panel. `web/fog.js` and `services/risk_api/fog.py` are the same model in two languages, and `services/risk_api/tests/test_fog.py` pins both to identical outputs for the same inputs.
-
-Data: [Open-Meteo](https://open-meteo.com) hourly forecast, no API key (temperature, dew point, humidity, 10 m wind, cloud, precipitation, sunrise and sunset). Routing: [OSRM](https://project-osrm.org) demo server. Basemap: Esri Dark Gray Canvas.
-
-## Architecture
+**Arrival is a distribution, not a number.** `engine.js` estimates the arrival at the interchange as a normal distribution whose mean is the last reported delay projected to the arrival time, and whose sigma is *not* constant:
 
 ```
-browser (static build, works with no backend)
-  ├── fog.js          the risk model, client side
-  ├── Open-Meteo      hourly forecast, 10 points per request
-  └── OSRM            driving route
-
-AWS stack (infra/, AWS CDK)
-  ├── HTTP API        GET /risk    POST /advise
-  ├── RiskApi         Lambda, Python 3.12, Lambda Powertools router + metrics + tracing
-  │     └── DynamoDB  corridor score cache, TTL 900 s
-  ├── Advisor         Lambda, Strands agent over the scored corridor
-  └── S3 + CloudFront the same static build, served from AWS
+sigma = clamp(2.5 + staleness_minutes * 0.85 + recent_update_dispersion * 0.45, 2.5, 30)
 ```
 
-### AWS tooling, and what each one actually does here
+Stale data widens the distribution. Jumpy updates widen it. A fresh, steady feed narrows it.
 
-| Tool | Where | What it does |
+**The change is not a constant either.** `changeTime(station, fromPlatform, toPlatform)` is the station's own walk time, plus a per-platform penalty, plus a footbridge penalty when the change crosses the island block. At Kota, platform 3 to 1 is 9 minutes; the same station platform 1 to 1 is 2.
+
+**The decision is a policy with five gates**, and every gate is shown with its live value on the page:
+
+| Gate | Rule | Why |
 | --- | --- | --- |
-| **AWS CDK** (TypeScript) | `infra/` | Defines the whole stack: DynamoDB table with TTL, two Python Lambdas, HTTP API with two routes, S3 bucket, CloudFront distribution, bucket deployment. `npx cdk synth` produces a real template with a DynamoDB table, 2 Lambdas, API Gateway routes, CloudFront and IAM. |
-| **Strands Agents** | `services/advisor/handler.py` | The travel advisor. A Strands `Agent` with one `@tool`, `corridor_brief`, which turns the scored corridor into the facts the advice is built from. Runs against Amazon Bedrock when `FOGMODE_MODEL=bedrock`; otherwise the same tool output is composed deterministically so the endpoint always answers. |
-| **Lambda Powertools** | `services/risk_api/handler.py`, `services/advisor/handler.py` | `APIGatewayHttpResolver` for routing, `Logger` for structured logs, `Metrics` (cache hits and misses, corridors scored), `Tracer` on the handler and the upstream calls. |
-| **DynamoDB** | `infra/lib/fogmode-stack.ts`, `local/docker-compose.yml` | Caches corridor scores per route and departure hour, TTL 900 s, so repeat viewers of the same route do not re-hit the forecast API. |
-| **DynamoDB Local** | `local/docker-compose.yml` | The same table on your machine, with `DYNAMODB_ENDPOINT` pointed at it, so the cache path runs without an AWS account. |
-| **Lambda Runtime Interface Emulator** | `services/*/Dockerfile` | The AWS base image ships RIE, so `docker compose up` gives you the real handler answering on port 9000 exactly as Lambda invokes it. |
-| **AWS SAM CLI** | `sam/template.yaml` | The same two functions as a SAM template, for `sam local start-api` and `sam deploy` without CDK. |
-| **LocalStack** | `local/docker-compose.yml` | DynamoDB, Lambda, API Gateway and S3 on localhost for `cdklocal deploy`, so the CDK stack can be applied with no AWS account. |
+| Risk | `P(miss) >= 0.55` | below that it is noise, not news |
+| Actionable | `>= 12 min` before you must be on the platform | an alert you cannot act on is just anxiety |
+| Trust | `confidence >= 0.45`, where `confidence = 1 / (1 + staleness / 12)` | if the data is stale, the honest answer is "I do not know yet" |
+| Sustained | risk above threshold for 2 consecutive evaluations | one reading is not a trend |
+| Dedupe | no alert for the same journey within 20 minutes | three alerts for one risk is worse than none |
 
-No AWS account was used to build this, so **nothing is deployed to real AWS** and nothing here is billed. What is real: the CDK stack synthesizes, the Lambda code runs locally against live forecast data, and the demo computes everything in your browser.
+When any gate fails, the page says which one and why, in the decision log, with the numbers that were in front of the system at that moment.
 
-## Run it
+## What the demo shows
 
-**The demo, no backend.** Open the live link, or serve the static build:
+Three scenarios replay the same journey against a deliberately degraded feed:
+
+- **On time** — small delays, regular updates, no alert. The system stays quiet.
+- **Running late** — delay builds, the distribution crosses the deadline, one alert fires with 20+ minutes to act, and the next three services from the interchange are named.
+- **Patchy updates** — updates stop for half an hour. Risk climbs but confidence collapses, so the system holds its tongue and says why. When the feed returns, it fires once.
+
+There is also a **Cut updates 15 min** button, so a judge can starve the feed at any moment and watch the policy change its mind.
+
+## What is real, and what is simulated
+
+- **Simulated: the running-status feed.** There is no free live Indian Railways running-status API. The feed here is a delay process with a patchy update stream, and the product says so in the header chip, in the footer, and in this file. No live railway data is claimed anywhere.
+- **Simulated: the timetable.** Train names and station codes are real services on the Mumbai–Delhi corridor; the times are sample timetable data, not an authoritative timetable.
+- **Real: the model and the policy.** The estimator, the platform-change model, the probability, the five gates and the dedupe are the actual decision path the product uses. Nothing on the page is a picture of a decision; it is the decision.
+- **Real: the interchange geography.** Kota, Vadodara, Ratlam, Mathura and New Delhi, with platform counts that set the walk times.
+
+## Running it
 
 ```bash
 python3 -m http.server 8080 --directory web
 ```
 
-**The model tests.**
+Open `localhost:8080`. No keys, no backend, no build step.
 
-```bash
-cd services/risk_api && python3 -m unittest discover -s tests -v
-```
+## AWS wiring
 
-**The Lambda locally, with the cache.** Needs Docker.
+The product is designed around the AWS shape the brief names: an **EventBridge** rule ticks every minute, a **Lambda** evaluates each watched journey, **DynamoDB** holds journey state and the alert ledger that makes dedupe work, and **SNS** fans the alert out. `services/` and `infra/` in this repo still hold the previous corridor build and are being re-aimed at this product; until that lands, treat the deployed demo as the source of truth and the AWS directory as work in progress.
 
-```bash
-cd local && docker compose up --build
-./create_table.sh                 # table in DynamoDB Local
-./invoke.sh                       # POST to the Lambda through RIE
-```
+## Next
 
-**The whole stack on LocalStack.**
-
-```bash
-pip install aws-cdk-local aws-cdk-lib
-cd infra && npx cdk synth
-cdklocal bootstrap && cdklocal deploy
-```
-
-**The stack on real AWS.** `cd infra && npx cdk deploy` (needs an account, and a Bedrock model enabled for the advisor).
-
-**SAM.**
-
-```bash
-cd sam && sam build && sam local start-api
-```
-
-## What is not finished
-
-- **No official district-warning feed.** The "district" number in the comparison panel is this model collapsed to a single grid point at the corridor centre, not an IMD bulletin. It demonstrates the failure mode of a coarse warning honestly rather than claiming official data. Wiring a real bulletin feed is the next step.
-- **Bedrock is wired but off.** The Strands agent is complete and its tool is real; there is no AWS account here to call a model, so the deployed advisor uses the deterministic writer. Set `FOGMODE_MODEL=bedrock` on a deployed stack to use it.
-- **Fog is not verified against visibility observations.** The score is a physical proxy. Calibrating it against airport METAR visibility or a fog-detection product is the next piece of work.
-- **Six corridors, all preset.** Delhi–Ludhiana, Delhi–Jaipur, Chandigarh–Delhi, Lucknow–Kanpur, Amritsar–Delhi and Delhi–Agra. Free-text origin and destination is not wired to the geocoder yet.
-
-## Credits
-
-Forecast data from [Open-Meteo](https://open-meteo.com) (CC BY 4.0). Routing from [OSRM](https://project-osrm.org). Basemap tiles by Esri. Built with help from Claude (Anthropic) for prototyping and ideation.
-
-MIT licensed.
+- Swap the simulator for a real feed the moment one is available: the estimator already takes `{lastUpdate: {at, delay}, updates[]}` and does not care where it comes from.
+- Learn platform-change times per station from real transfer data instead of the current formula.
+- Score alert quality offline: replay real delays and count how many alerts were useful, late, or noise.

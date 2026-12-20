@@ -3,58 +3,94 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Fog Mode — where the fog sits on your corridor tonight</title>
-<meta name="description" content="Fog Mode scores radiation fog kilometre by kilometre along a north India highway, at the hour you would reach each point, and gives you the one departure that clears it.">
+<title>Fog Mode — will you make the connection?</title>
+<meta name="description" content="Two trains, one connection. Fog Mode watches the first leg, models how long the change actually takes at your interchange, and decides when an alert is worth sending while the updates are patchy.">
 <meta name="theme-color" content="#010306">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%23010306'/%3E%3Ccircle cx='16' cy='16' r='7' fill='none' stroke='%238ee6ff' stroke-width='2'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<div id="map"></div>
-<div class="fog" id="fog" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-<div class="vig" aria-hidden="true"></div>
+<div class="grain" aria-hidden="true"></div>
+<div class="glow" aria-hidden="true"></div>
 
 <header class="top">
   <div class="brand">Fog Mode</div>
-  <div class="route">
-    <select id="routeSelect" aria-label="Corridor"></select>
-  </div>
-  <div class="date" id="date">—</div>
-  <div class="feed" id="feed"><i></i><span id="feedText">connecting</span></div>
+  <div class="journey" id="journeyLine">Rajdhani Express → Golden Temple Mail · Kota</div>
+  <div class="chip" id="feedChip"><i></i><span id="feedText">simulated feed</span></div>
+  <div class="clock" id="clock">--:--</div>
 </header>
 
-<section class="hero">
-  <div class="k">Leave by</div>
-  <div class="t" id="heroTime">—</div>
-  <div class="s" id="heroSub">—</div>
-</section>
+<main>
+  <section class="stage">
+    <div class="hero">
+      <div class="k" id="verdictK">Connection</div>
+      <div class="v" id="verdict">—</div>
+      <div class="s" id="verdictSub">—</div>
+    </div>
 
-<section class="readout">
-  <div class="n"><span id="riskNum">0</span><span class="pct">%</span></div>
-  <div class="b" id="riskBand">reading the corridor</div>
-  <div class="d" id="riskNote">—</div>
-  <div class="drivers">
-    <span><b id="dSpread">–</b>spread</span>
-    <span><b id="dWind">–</b>wind</span>
-    <span><b id="dCloud">–</b>cloud</span>
-    <span><b id="dVis">–</b>visibility</span>
-  </div>
-  <div class="gap" id="gap">—</div>
-</section>
+    <div class="timeline">
+      <div class="tl-head">
+        <span>Connection timeline · arrival distribution against the departure</span>
+        <span id="tlHint">simulated</span>
+      </div>
+      <canvas id="canvas"></canvas>
+    </div>
 
-<div class="controls">
-  <button id="play" class="ghost" aria-label="Play through the night">▶</button>
-  <input id="depart" type="range" min="0" max="18" value="0" step="1" aria-label="Departure hour">
-  <span class="clabel" id="departLabel">—</span>
-  <button id="share" class="share">Share this night</button>
-</div>
+    <div class="ribbon">
+      <div class="rb-head"><span>Leg one, live position</span><span id="rbMeta">—</span></div>
+      <div class="rb-track" id="rbTrack"></div>
+    </div>
 
-<div class="stripwrap">
-  <div class="cap"><span>Corridor · kilometres down, hours across</span><span id="stripCap">—</span></div>
-  <canvas id="strip"></canvas>
-</div>
+    <div class="controls">
+      <div class="scenarios" id="scenarios">
+        <button data-sc="comfortable">On time</button>
+        <button data-sc="tight">Running late</button>
+        <button data-sc="patchy">Patchy updates</button>
+      </div>
+      <button id="play" class="play">▶ Run the clock</button>
+      <button id="cut" class="step">Cut updates 15 min</button>
+      <button id="step" class="step">+5 min</button>
+    </div>
+  </section>
 
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <aside class="side">
+    <div class="card alert" id="alertCard" hidden>
+      <div class="a-k">Alert sent</div>
+      <div class="a-t" id="alertText">—</div>
+      <div class="a-next" id="alertNext"></div>
+    </div>
+
+    <div class="card why">
+      <div class="c-k">Why now, or why not</div>
+      <ul id="why"></ul>
+      <div class="metrics">
+        <div><b id="mEta">—</b><span>arrival</span></div>
+        <div><b id="mSigma">—</b><span>± min</span></div>
+        <div><b id="mStale">—</b><span>last update</span></div>
+        <div><b id="mConf">—</b><span>confidence</span></div>
+        <div><b id="mAct">—</b><span>min to act</span></div>
+        <div><b id="mStreak">—</b><span>streak</span></div>
+      </div>
+    </div>
+
+    <div class="card log">
+      <div class="c-k">Decision log <span id="logCount"></span></div>
+      <ol id="log"></ol>
+    </div>
+
+    <div class="card policy">
+      <div class="c-k">The policy</div>
+      <p>An alert only fires when the connection is probably gone, there is still time to act, the data is good enough to trust, the reading has held for two evaluations, and nothing was sent in the last 20 minutes.</p>
+      <div class="p-rule"><b id="pRisk">—</b> risk threshold · <b id="pAct">—</b> min to act · <b id="pConf">—</b> confidence floor</div>
+    </div>
+  </aside>
+</main>
+
+<footer class="foot">
+  <span>Simulated feed · sample timetable · not live railway data</span>
+  <span id="footRight">Fog Mode</span>
+</footer>
+
 <script type="module" src="app.js"></script>
 </body>
 </html>

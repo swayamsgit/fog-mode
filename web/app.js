@@ -1,372 +1,275 @@
-import { riskFactors, band, visibilityM, nightFactor, clamp } from './fog.js';
+import {
+  SERVICES, STATIONS, POLICY, hhmm, mins, changeTime, makeFeed, estimate, pMiss, decide, nextServices, clamp,
+} from './engine.js';
 
-const TZ = 'Asia/Kolkata';
 const $ = (id) => document.getElementById(id);
-const hm = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: false });
-const dayFmt = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, weekday: 'long', day: 'numeric', month: 'long' });
 
-const PRESETS = [
-  { label: 'Delhi → Ludhiana', from: [28.6139, 77.209], to: [30.901, 75.8573] },
-  { label: 'Delhi → Jaipur', from: [28.6139, 77.209], to: [26.9124, 75.7873] },
-  { label: 'Chandigarh → Delhi', from: [30.7333, 76.7794], to: [28.6139, 77.209] },
-  { label: 'Lucknow → Kanpur', from: [26.8467, 80.9462], to: [26.4499, 80.3319] },
-  { label: 'Amritsar → Delhi', from: [31.634, 74.8723], to: [28.6139, 77.209] },
-  { label: 'Delhi → Agra', from: [28.6139, 77.209], to: [27.1767, 78.0081] },
-];
+// Times run past midnight, so everything is minutes from 12:00 and the clock wraps for display.
+const T = (s) => { const v = mins(s); return v < 12 * 60 ? v + 1440 : v; };
 
-const state = { route: null, samples: [], met: [], hours: [], timeline: [], matrix: [], district: [],
-  idx: 0, playing: null, map: null, layers: null, shownRisk: 0, tween: null };
+const JOURNEY = {
+  leg1: 'RAJ', leg2: 'GTM', station: 'KOTA',
+  leg1Arr: T('01:05'), leg2Dep: T('01:35'),
+  pf1: 3, pf2: 1,
+};
 
-const parseLocal = (s, off) => new Date(Date.parse(s + (s.length === 16 ? ':00Z' : 'Z')) - off * 1000);
-const kmText = (km) => (km >= 1 ? `${Math.round(km)} km` : `${Math.round(km * 1000)} m`);
-const rgba = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`; };
+const state = {
+  scenario: 'tight', feed: null, now: 0, timer: null, running: false,
+  lastAlertAt: null, streak: 0, log: [], alertShown: null, tickCount: 0,
+};
 
-function haversine(a, b) {
-  const R = 6371000, r = (d) => (d * Math.PI) / 180;
-  const dLat = r(b[0] - a[0]), dLon = r(b[1] - a[1]);
-  const s = Math.sin(dLat / 2) ** 2 + Math.cos(r(a[0])) * Math.cos(r(b[0])) * Math.sin(dLon / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(s));
+const change = changeTime(JOURNEY.station, JOURNEY.pf1, JOURNEY.pf2);
+const deadline = JOURNEY.leg2Dep - change;
+
+function reset(scenario = state.scenario) {
+  stop();
+  state.scenario = scenario;
+  state.feed = makeFeed(scenario);
+  state.now = JOURNEY.leg1Arr - 55;
+  state.lastAlertAt = null;
+  state.streak = 0;
+  state.log = [];
+  state.alertShown = null;
+  state.tickCount = 0;
+  $('alertCard').hidden = true;
+  document.querySelectorAll('#scenarios button').forEach((b) => b.classList.toggle('on', b.dataset.sc === scenario));
+  tick(true);
+  start();
 }
 
-function resample(coords, n) {
-  const cum = [0];
-  for (let i = 1; i < coords.length; i++) cum.push(cum[i - 1] + haversine(coords[i - 1], coords[i]));
-  const total = cum[cum.length - 1] || 1;
-  const out = []; let j = 0;
-  for (let k = 0; k <= n; k++) {
-    const target = (total * k) / n;
-    while (j < cum.length - 2 && cum[j + 1] < target) j++;
-    const seg = cum[j + 1] - cum[j] || 1;
-    const t = clamp((target - cum[j]) / seg, 0, 1);
-    out.push({ lat: coords[j][0] + (coords[j + 1][0] - coords[j][0]) * t,
-               lng: coords[j][1] + (coords[j + 1][1] - coords[j][1]) * t, frac: k / n, km: target / 1000 });
-  }
-  return out;
-}
+function tick(silent = false) {
+  const feed = state.feed.step();
+  state.now += 1;
+  state.tickCount += 1;
 
-async function fetchRoute(a, b) {
-  const j = await (await fetch(`https://router.project-osrm.org/route/v1/driving/${a[1]},${a[0]};${b[1]},${b[0]}?overview=full&geometries=geojson`)).json();
-  if (!j.routes || !j.routes[0]) throw new Error('route unavailable');
-  const rt = j.routes[0];
-  return { coords: rt.geometry.coordinates.map(([lng, lat]) => [lat, lng]), distance: rt.distance, duration: rt.duration };
-}
-
-async function fetchWeather(samples) {
-  const out = [];
-  for (let i = 0; i < samples.length; i += 10) {
-    const chunk = samples.slice(i, i + 10);
-    const lat = chunk.map((s) => s.lat.toFixed(4)).join(',');
-    const lon = chunk.map((s) => s.lng.toFixed(4)).join(',');
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
-      '&hourly=temperature_2m,dew_point_2m,relative_humidity_2m,wind_speed_10m,cloud_cover,precipitation' +
-      '&daily=sunrise,sunset&forecast_days=2&timezone=Asia%2FKolkata';
-    const j = await (await fetch(url)).json();
-    out.push(...(Array.isArray(j) ? j : [j]));
-  }
-  return out;
-}
-
-const sunOf = (m) => ({ rises: m.daily.sunrise.map((s) => parseLocal(s, m.utc_offset_seconds)),
-                        sets: m.daily.sunset.map((s) => parseLocal(s, m.utc_offset_seconds)) });
-
-function riskAt(i, t) {
-  const m = state.met[i];
-  const idx = clamp(Math.round((t - state.hours[0]) / 3.6e6), 0, state.hours.length - 1);
-  const h = m.hourly;
-  const f = riskFactors({ temp: h.temperature_2m[idx], dew: h.dew_point_2m[idx], wind: h.wind_speed_10m[idx],
-    cloud: h.cloud_cover[idx], precip: h.precipitation[idx] ?? 0, night: nightFactor(t, m.sun.rises, m.sun.sets) });
-  return { ...f, wind: h.wind_speed_10m[idx], cloud: h.cloud_cover[idx], at: t };
-}
-
-function corridorAt(departT) {
-  const segs = []; let sum = 0, worst = null;
-  state.samples.forEach((s, i) => {
-    const r = riskAt(i, new Date(departT.getTime() + s.frac * state.route.duration * 1000));
-    segs.push(r); sum += r.risk;
-    if (!worst || r.risk > worst.risk) worst = { ...r, sample: s };
+  const est = estimate(feed, JOURNEY);
+  const p = pMiss(est.eta, est.sigma, deadline);
+  state.streak = p >= POLICY.riskThreshold ? state.streak + 1 : 0;
+  const d = decide({
+    p, eta: est.eta, sigma: est.sigma, deadline, now: state.now,
+    confidence: est.confidence, streak: state.streak, lastAlertAt: state.lastAlertAt,
   });
-  return { segs, worst, mean: sum / segs.length, risk: worst.risk };
-}
 
-const districtAt = (t) => riskAt(Math.floor(state.samples.length / 2), new Date(t.getTime() + 0.5 * state.route.duration * 1000)).risk;
-
-function buildTimeline() {
-  const now = Date.now();
-  state.timeline = []; state.matrix = []; state.district = [];
-  for (const t of state.hours) {
-    const dt = t.getTime();
-    if (dt < now - 1.5 * 3.6e6) continue;
-    if (dt > now + 18 * 3.6e6) break;
-    const c = corridorAt(t);
-    state.timeline.push({ t, risk: c.risk, mean: c.mean, corridor: c });
-    state.matrix.push(c.segs.map((s) => s.risk));
-    state.district.push(districtAt(t));
+  if (d.alert) {
+    state.lastAlertAt = state.now;
+    state.alertShown = { at: state.now, p, est, next: nextServices(JOURNEY.leg2Dep) };
   }
-}
 
-function bestWindow() {
-  const tl = state.timeline;
-  if (!tl.length) return null;
-  const score = tl.map((x) => 0.7 * x.risk + 0.3 * x.mean);
-  let bi = 0; score.forEach((s, i) => { if (s < score[bi]) bi = i; });
-  const thr = score[bi] + 9;
-  let a = bi, b = bi;
-  while (a - 1 >= 0 && score[a - 1] <= thr) a--;
-  while (b + 1 < score.length && score[b + 1] <= thr) b++;
-  return { i: bi, risk: tl[bi].risk, t: tl[a].t, end: new Date(tl[b].t.getTime() + 3.6e6) };
-}
-
-/* ---------- map ---------- */
-function initMap() {
-  if (!window.L) return;
-  const map = L.map('map', { zoomControl: false, scrollWheelZoom: true, attributionControl: false, zoomAnimation: false, fadeAnimation: false, markerZoomAnimation: false }).setView([29.2, 76.6], 7);
-  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', { maxZoom: 16 }).addTo(map);
-  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', { maxZoom: 16, className: 'labels' }).addTo(map);
-  state.map = map;
-  state.layers = { segs: L.layerGroup().addTo(map), pins: L.layerGroup().addTo(map) };
-}
-
-function renderMap(corridor) {
-  if (!state.map) return;
-  const { segs, pins } = state.layers;
-  segs.clearLayers();
-  for (let i = 0; i < state.samples.length - 1; i++) {
-    const p = state.samples[i], q = state.samples[i + 1];
-    const r = (corridor.segs[i].risk + corridor.segs[i + 1].risk) / 2;
-    const color = band(r).color;
-    const line = [[p.lat, p.lng], [q.lat, q.lng]];
-    L.polyline(line, { color, weight: 30, opacity: 0.34, lineCap: 'round', className: 'glow' }).addTo(segs);
-    L.polyline(line, { color, weight: 9, opacity: 0.26, lineCap: 'round' }).addTo(segs);
-    L.polyline(line, { color, weight: 4, opacity: 1, lineCap: 'round', className: 'seg' }).addTo(segs);
+  if (!silent) {
+    const upd = feed.lastUpdate && feed.lastUpdate.at === feed.tick ? `+${feed.lastUpdate.delay.toFixed(0)} min` : 'no update';
+    state.log.unshift({
+      t: hhmm(state.now), upd, p, alert: d.alert,
+      note: d.alert
+        ? `alert sent · ${Math.round(d.minutesToDeadline)} min to act`
+        : `${d.reasons[0]} · stale ${est.staleMin}m · σ${est.sigma.toFixed(0)} · conf ${Math.round(est.confidence * 100)}%`,
+    });
+    if (state.log.length > 60) state.log.pop();
   }
-  pins.clearLayers();
-  const w = corridor.worst.sample;
-  L.marker([w.lat, w.lng], {
-    interactive: false,
-    icon: L.divIcon({ className: '', html: '<div class="pulse-dot"><i></i></div>', iconSize: [10, 10] }),
-  }).addTo(pins);
+
+  render(est, p, d);
+  if (state.now > JOURNEY.leg2Dep + 40) stop();
 }
 
-/* ---------- strip ---------- */
-function drawStrip() {
-  const cv = $('strip');
-  if (!cv || !state.matrix.length) return;
+/* ---------------- render ---------------- */
+function render(est, p, d) {
+  const level = d.level;
+  const colors = { clear: '#5eead4', watch: '#fcd34d', risk: '#fb7185', gone: '#ef4444' };
+  const labels = { clear: 'On time', watch: 'Watch', risk: 'At risk', gone: 'Connection gone' };
+
+  $('clock').textContent = hhmm(state.now);
+  $('feedText').textContent = state.scenario === 'patchy' ? 'simulated feed · gaps' : 'simulated feed';
+
+  const verdict = p >= 0.75 ? `${Math.round(p * 100)}%` : labels[level];
+  $('verdict').textContent = verdict;
+  $('verdict').style.color = colors[level];
+  $('verdictK').textContent = level === 'clear' ? 'Connection looks fine' : 'Connection risk';
+
+  const arr = est.eta;
+  $('verdictSub').innerHTML =
+    `Rajdhani reaches Kota at <b>${hhmm(arr)}</b> ± ${est.sigma.toFixed(0)} min. ` +
+    `Changing platforms ${JOURNEY.pf1} to ${JOURNEY.pf2} there takes <b>${change} min</b>, so you have to be on the platform by <b>${hhmm(deadline)}</b>. ` +
+    `Golden Temple Mail leaves at <b>${hhmm(JOURNEY.leg2Dep)}</b>. Chance you miss it: <b>${Math.round(p * 100)}%</b>.`;
+
+  $('mEta').textContent = hhmm(arr);
+  $('mSigma').textContent = `±${est.sigma.toFixed(0)}`;
+  $('mStale').textContent = est.staleMin >= 90 ? 'none' : `${est.staleMin} min`;
+  $('mConf').textContent = `${Math.round(est.confidence * 100)}%`;
+  $('mAct').textContent = `${Math.round(Math.max(0, d.minutesToDeadline))}`;
+  $('mStreak').textContent = `${state.streak}`;
+
+  const why = $('why');
+  why.innerHTML = d.alert
+    ? `<li class="ok">Alert sent: connection is probably gone and you can still act on it.</li>` +
+      `<li>${Math.round(p * 100)}% miss chance, ${Math.round(d.minutesToDeadline)} min left before you must be on the platform.</li>`
+    : d.reasons.map((r) => `<li>${r}</li>`).join('');
+
+  const logEl = $('log');
+  logEl.innerHTML = state.log.slice(0, 22).map((l) =>
+    `<li class="${l.alert ? 'alert' : ''}"><b>${l.t}</b><span>${l.upd}</span><span class="r">${Math.round(l.p * 100)}% · ${l.note}</span></li>`
+  ).join('');
+  $('logCount').textContent = `${state.log.length}`;
+
+  if (state.alertShown) {
+    const a = state.alertShown;
+    $('alertCard').hidden = false;
+    $('alertText').innerHTML =
+      `At <b>${hhmm(a.at)}</b> the connection was ${Math.round(a.p * 100)}% gone. ` +
+      `You are still on the platform at Kota, so switch now.`;
+    $('alertNext').innerHTML = 'Next services from Kota:<br>' + a.next
+      .map((s) => `<b>${s.dep}</b> ${s.name} → ${STATIONS[s.to].name}`).join('<br>');
+  }
+
+  drawTimeline(est, p, level);
+  drawRibbon(est);
+}
+
+/* ---------------- timeline canvas ---------------- */
+function drawTimeline(est, p, level) {
+  const cv = $('canvas');
   const dpr = window.devicePixelRatio || 1;
   const W = cv.clientWidth, H = cv.clientHeight;
-  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  cv.width = W * dpr; cv.height = H * dpr;
   const ctx = cv.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, H);
-  const padL = 44, padR = 6, padT = 4, padB = 14;
-  const cols = state.timeline.length, rows = state.samples.length - 1;
-  const cw = (W - padL - padR) / cols, ch = (H - padT - padB) / rows;
-  for (let j = 0; j < cols; j++) {
-    for (let i = 0; i < rows; i++) {
-      const r = state.matrix[j][i];
-      ctx.fillStyle = '#050d14';
-      ctx.fillRect(padL + j * cw, padT + i * ch, Math.max(1, cw - 1.2), Math.max(1, ch - 1.2));
-      ctx.fillStyle = rgba(band(r).color, 0.06 + 0.92 * Math.pow(r / 100, 1.05));
-      ctx.fillRect(padL + j * cw, padT + i * ch, Math.max(1, cw - 1.2), Math.max(1, ch - 1.2));
-    }
-  }
-  const x = padL + state.idx * cw + cw / 2;
-  const grad = ctx.createLinearGradient(0, padT, 0, H - padB);
-  grad.addColorStop(0, 'rgba(244,251,255,0)'); grad.addColorStop(.5, 'rgba(244,251,255,.95)'); grad.addColorStop(1, 'rgba(244,251,255,0)');
-  ctx.strokeStyle = grad; ctx.lineWidth = 1.4;
-  ctx.beginPath(); ctx.moveTo(x, padT - 2); ctx.lineTo(x, H - padB + 2); ctx.stroke();
+
+  const t0 = JOURNEY.leg1Arr - 45, t1 = JOURNEY.leg2Dep + 130;
+  const x = (t) => 40 + ((t - t0) / (t1 - t0)) * (W - 70);
+  const baseY = H - 34;
+
+  // grid
   ctx.font = '9.5px ui-monospace,monospace';
-  const step = W < 560 ? 4 : 2;
-  for (let j = 0; j < cols; j++) {
-    if (j % step) continue;
-    ctx.fillStyle = j === state.idx ? '#eaf4fb' : 'rgba(147,169,186,.8)';
-    ctx.textAlign = 'center';
-    ctx.fillText(hm.format(state.timeline[j].t), padL + j * cw + cw / 2, H - 3);
+  ctx.textAlign = 'center';
+  for (let t = Math.ceil(t0 / 15) * 15; t <= t1; t += 15) {
+    const px = x(t);
+    ctx.strokeStyle = 'rgba(20,40,56,.9)';
+    ctx.beginPath(); ctx.moveTo(px, 12); ctx.lineTo(px, baseY); ctx.stroke();
+    ctx.fillStyle = 'rgba(87,112,138,.85)';
+    ctx.fillText(hhmm(t), px, H - 12);
   }
-  ctx.textAlign = 'right'; ctx.fillStyle = 'rgba(147,169,186,.7)';
-  const total = state.route.distance / 1000;
-  ctx.fillText(`${Math.round(total)} km`, padL - 6, H - padB - 1);
-  ctx.fillText('0 km', padL - 6, padT + 8);
-}
 
-/* ---------- render ---------- */
-function tweenRisk(target, animate = true) {
-  const el = $('riskNum');
-  cancelAnimationFrame(state.tween);
-  if (!animate) { state.shownRisk = target; el.textContent = Math.round(target); return; }
-  const from = state.shownRisk, start = performance.now(), dur = 420;
-  const step = (now) => {
-    const k = clamp((now - start) / dur, 0, 1);
-    const eased = 1 - Math.pow(1 - k, 3);
-    state.shownRisk = from + (target - from) * eased;
-    el.textContent = Math.round(state.shownRisk);
-    if (k < 1) state.tween = requestAnimationFrame(step);
+  // arrival distribution
+  const sigma = Math.max(1.5, est.sigma);
+  const peak = 1 / (sigma * Math.sqrt(2 * Math.PI));
+  const scale = (baseY - 26) / (peak || 1);
+  const density = (t) => Math.exp(-((t - est.eta) ** 2) / (2 * sigma * sigma)) / (sigma * Math.sqrt(2 * Math.PI));
+
+  ctx.beginPath();
+  ctx.moveTo(x(t0), baseY);
+  for (let t = t0; t <= t1; t += 1) ctx.lineTo(x(t), baseY - density(t) * scale);
+  ctx.lineTo(x(t1), baseY);
+  ctx.closePath();
+  const g = ctx.createLinearGradient(0, 0, 0, baseY);
+  g.addColorStop(0, 'rgba(142,230,255,.42)');
+  g.addColorStop(1, 'rgba(142,230,255,.04)');
+  ctx.fillStyle = g; ctx.fill();
+  ctx.strokeStyle = 'rgba(142,230,255,.75)'; ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  for (let t = t0; t <= t1; t += 1) {
+    const px = x(t), py = baseY - density(t) * scale;
+    t === t0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+
+  // miss zone: everything the arrival could land after the deadline
+  const zoneStart = Math.max(t0, deadline);
+  const mg = ctx.createLinearGradient(x(zoneStart), 0, x(t1), 0);
+  mg.addColorStop(0, 'rgba(239,68,68,.16)');
+  mg.addColorStop(1, 'rgba(239,68,68,0)');
+  ctx.fillStyle = mg;
+  ctx.fillRect(x(zoneStart), 12, x(t1) - x(zoneStart), baseY - 12);
+
+  // lines: now, deadline, departure
+  const line = (t, color, label, dash = [], y = 22) => {
+    ctx.save();
+    ctx.setLineDash(dash);
+    ctx.strokeStyle = color; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(x(t), 14); ctx.lineTo(x(t), baseY); ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = color; ctx.textAlign = 'left';
+    ctx.fillText(label, x(t) + 5, y);
   };
-  state.tween = requestAnimationFrame(step);
-}
+  line(state.now, 'rgba(233,242,250,.55)', 'now', [3, 3], 22);
+  line(deadline, 'rgba(252,211,77,.9)', `on platform by ${hhmm(deadline)}`, [], 22);
+  line(JOURNEY.leg2Dep, 'rgba(251,113,133,.95)', `Golden Temple Mail ${hhmm(JOURNEY.leg2Dep)}`, [], 34);
 
-function render(animate = true) {
-  const entry = state.timeline[state.idx];
-  if (!entry) return;
-  const c = entry.corridor, b = band(c.risk), w = bestWindow();
+  // change block
+  ctx.fillStyle = 'rgba(252,211,77,.12)';
+  ctx.fillRect(x(deadline), baseY - 6, x(JOURNEY.leg2Dep) - x(deadline), 6);
 
-  const heroEl = $('heroTime');
-  if (animate) {
-    heroEl.classList.add('swap');
-    setTimeout(() => { heroEl.textContent = hm.format(w.t); heroEl.classList.remove('swap'); }, 180);
-  } else heroEl.textContent = hm.format(w.t);
+  // expected arrival marker
+  ctx.fillStyle = '#eaf7ff';
+  ctx.beginPath(); ctx.arc(x(est.eta), baseY - density(est.eta) * scale, 3.5, 0, Math.PI * 2); ctx.fill();
+  ctx.textAlign = 'center'; ctx.fillStyle = '#eaf7ff';
+  ctx.fillText(hhmm(est.eta), x(est.eta), baseY - density(est.eta) * scale - 9);
 
-  tweenRisk(c.risk, animate);
-  $('riskBand').textContent = b.label;
-  $('riskBand').style.color = b.color;
-  $('riskNum').style.color = b.color;
-
-  const delta = Math.round(c.risk - w.risk);
-  $('heroSub').innerHTML = delta > 4
-    ? `Fog closes at km ${Math.round(c.worst.sample.km)} from ${hm.format(c.worst.at)}. Leaving at ${hm.format(entry.t)} puts you in <b>${Math.round(c.risk)}%</b> risk there; at ${hm.format(w.t)} the worst point is <b>${Math.round(w.risk)}%</b>.`
-    : `Leaving at ${hm.format(entry.t)} is already the floor tonight: <b>${Math.round(w.risk)}%</b> at the worst point, km ${Math.round(c.worst.sample.km)}.`;
-
-  $('riskNote').textContent = `km ${Math.round(c.worst.sample.km)} · crossed ${hm.format(c.worst.at)} · clear ${hm.format(w.t)}–${hm.format(w.end)}`;
-  $('dSpread').textContent = `${c.worst.spread.toFixed(1)} °C`;
-  $('dWind').textContent = `${Math.round(c.worst.wind)} km/h`;
-  $('dCloud').textContent = `${Math.round(c.worst.cloud)}%`;
-  $('dVis').textContent = kmText(visibilityM(c.risk) / 1000);
-
-  const dist = state.district[state.idx], gap = Math.round(c.risk - dist);
-  $('gap').textContent = gap > 15
-    ? `District bulletin reads ${Math.round(dist)}% for the whole district. The corridor is ${gap} points worse at km ${Math.round(c.worst.sample.km)}.`
-    : `District and corridor agree within ${Math.abs(gap)} points tonight.`;
-
-  $('date').textContent = `${dayFmt.format(entry.t)} · depart ${hm.format(entry.t)}`;
-  $('departLabel').textContent = `${hm.format(entry.t)} · ${Math.round(c.risk)}%`;
-  $('stripCap').textContent = `${hm.format(entry.t)} departure · worst ${Math.round(c.risk)}% at km ${Math.round(c.worst.sample.km)}`;
-  $('fog').style.opacity = (0.16 + (c.risk / 100) * 0.42).toFixed(2);
-
-  renderMap(c);
-  drawStrip();
-}
-
-function setIndex(i, animate = true) {
-  state.idx = clamp(i, 0, state.timeline.length - 1);
-  $('depart').value = state.idx;
-  render(animate);
-}
-
-/* ---------- share card ---------- */
-function shareCard() {
-  const entry = state.timeline[state.idx];
-  if (!entry) return;
-  const c = entry.corridor, b = band(c.risk), w = bestWindow();
-  const W = 1080, H = 1350;
-  const cv = document.createElement('canvas');
-  cv.width = W; cv.height = H;
-  const ctx = cv.getContext('2d');
-  const g = ctx.createLinearGradient(0, 0, W, H);
-  g.addColorStop(0, '#061019'); g.addColorStop(.55, '#010306'); g.addColorStop(1, '#05141d');
-  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-  const glow = ctx.createRadialGradient(W * .75, H * .12, 0, W * .75, H * .12, W * .9);
-  glow.addColorStop(0, 'rgba(142,230,255,.16)'); glow.addColorStop(1, 'rgba(1,3,6,0)');
-  ctx.fillStyle = glow; ctx.fillRect(0, 0, W, H);
-
-  ctx.fillStyle = '#8ee6ff'; ctx.font = '500 24px ui-monospace,monospace';
-  ctx.fillText('F O G   M O D E', 72, 104);
-  ctx.fillStyle = '#eaf4fb'; ctx.font = '600 58px Inter,system-ui,sans-serif';
-  ctx.fillText(PRESETS[+$('routeSelect').value].label, 72, 200);
-  ctx.fillStyle = 'rgba(147,169,186,.95)'; ctx.font = '400 28px Inter,system-ui,sans-serif';
-  ctx.fillText(`${dayFmt.format(entry.t)} · depart ${hm.format(entry.t)} · ${Math.round(state.route.distance / 1000)} km`, 72, 250);
-  ctx.fillStyle = 'rgba(142,230,255,.85)'; ctx.font = '500 20px ui-monospace,monospace';
-  ctx.fillText('LEAVE BY', 72, 392);
-  ctx.fillStyle = '#f4fbff'; ctx.font = '300 140px ui-monospace,monospace';
-  ctx.fillText(hm.format(w.t), 64, 520);
-  ctx.fillStyle = b.color; ctx.font = '600 42px Inter,system-ui,sans-serif';
-  ctx.fillText(`${Math.round(c.risk)}% ${b.label.toLowerCase()} at km ${Math.round(c.worst.sample.km)}`, 72, 600);
-  ctx.fillStyle = 'rgba(147,169,186,.9)'; ctx.font = '400 26px Inter,system-ui,sans-serif';
-  ctx.fillText(`spread ${c.worst.spread.toFixed(1)} °C · wind ${Math.round(c.worst.wind)} km/h · cloud ${Math.round(c.worst.cloud)}%`, 72, 650);
-
-  const sx = 72, sy = 730, sw = W - 144, sh = 380;
-  const cols = state.timeline.length, rows = state.samples.length - 1;
-  const cw = sw / cols, ch = sh / rows;
-  for (let j = 0; j < cols; j++) {
-    for (let i = 0; i < rows; i++) {
-      const r = state.matrix[j][i];
-      ctx.fillStyle = rgba(band(r).color, 0.06 + 0.92 * Math.pow(r / 100, 1.05));
-      ctx.fillRect(sx + j * cw, sy + i * ch, Math.max(1, cw - 1.2), Math.max(1, ch - 1.2));
-    }
-  }
-  ctx.strokeStyle = 'rgba(244,251,255,.92)'; ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.moveTo(sx + state.idx * cw + cw / 2, sy - 8); ctx.lineTo(sx + state.idx * cw + cw / 2, sy + sh + 8); ctx.stroke();
-  ctx.fillStyle = 'rgba(147,169,186,.85)'; ctx.font = '400 24px ui-monospace,monospace';
-  ctx.fillText(hm.format(state.timeline[0].t), sx, sy + sh + 46);
-  ctx.textAlign = 'right';
-  ctx.fillText(hm.format(new Date(state.timeline[cols - 1].t.getTime() + 3.6e6)), sx + sw, sy + sh + 46);
-  ctx.textAlign = 'left';
-  ctx.fillStyle = 'rgba(147,169,186,.75)'; ctx.font = '400 24px Inter,system-ui,sans-serif';
-  ctx.fillText('radiation fog risk, kilometre by hour · open-meteo forecast', 72, H - 84);
-  ctx.fillStyle = '#8ee6ff'; ctx.font = '500 26px ui-monospace,monospace';
-  ctx.fillText('fog-mode.pages.dev', 72, H - 44);
-
-  cv.toBlob(async (blob) => {
-    const url = URL.createObjectURL(blob);
-    if (location.hash === '#card') {
-      document.querySelectorAll('.top,.hero,.readout,.controls,.stripwrap').forEach((el) => (el.style.display = 'none'));
-      const img = new Image();
-      img.src = url;
-      img.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;object-fit:contain;background:#010306;z-index:99';
-      document.body.appendChild(img);
-      return;
-    }
-    const a = document.createElement('a');
-    a.href = url; a.download = `fog-mode-${hm.format(entry.t).replace(':', '')}.png`; a.click();
-    try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]); $('share').textContent = 'card copied'; }
-    catch { $('share').textContent = 'card saved'; }
-    setTimeout(() => ($('share').textContent = 'share this night'), 2600);
-  }, 'image/png');
-}
-
-/* ---------- load ---------- */
-async function load(presetIdx) {
-  const p = PRESETS[presetIdx];
-  $('feedText').textContent = 'loading corridor';
-  try {
-    const route = await fetchRoute(p.from, p.to);
-    state.route = route;
-    state.samples = resample(route.coords, 22);
-    const met = await fetchWeather(state.samples);
-    const off = met[0].utc_offset_seconds;
-    state.met = met.map((m) => ({ ...m, sun: sunOf(m) }));
-    state.hours = met[0].hourly.time.map((t) => parseLocal(t, off));
-    buildTimeline();
-    state.idx = 0;
-    $('depart').max = state.timeline.length - 1;
-    if (state.map) { state.map.invalidateSize(); state.map.fitBounds(route.coords, { padding: [70, 70] }); }
-    render(false);
-    $('feedText').textContent = `synced ${hm.format(new Date())} IST · open-meteo`;
-    if (location.hash === '#card') shareCard();
-  } catch (e) {
-    $('feedText').textContent = 'feed unreachable';
-    console.error(e);
-  }
-}
-
-function boot() {
-  const sel = $('routeSelect');
-  PRESETS.forEach((p, i) => sel.add(new Option(p.label, i)));
-  initMap();
-  sel.addEventListener('change', () => load(+sel.value));
-  $('depart').addEventListener('input', (e) => setIndex(+e.target.value));
-  $('strip').addEventListener('click', (e) => {
-    const rect = $('strip').getBoundingClientRect();
-    const padL = 44, padR = 6;
-    const cw = (rect.width - padL - padR) / state.timeline.length;
-    setIndex(Math.floor((e.clientX - rect.left - padL) / cw));
+  // alternatives
+  ctx.textAlign = 'center';
+  nextServices(JOURNEY.leg2Dep, 3).forEach((s, i) => {
+    const t = mins(s.dep);
+    if (t > t1) return;
+    ctx.fillStyle = 'rgba(142,230,255,.5)';
+    ctx.beginPath(); ctx.arc(x(t), baseY + 8, 2.5, 0, Math.PI * 2); ctx.fill();
   });
-  $('share').addEventListener('click', shareCard);
-  $('play').addEventListener('click', () => {
-    if (state.playing) { clearInterval(state.playing); state.playing = null; $('play').classList.remove('on'); $('play').textContent = '▶'; return; }
-    $('play').classList.add('on'); $('play').textContent = '❚❚';
-    state.playing = setInterval(() => setIndex(state.idx + 1 >= state.timeline.length ? 0 : state.idx + 1), 1100);
-  });
-  window.addEventListener('resize', drawStrip);
-  load(0);
 }
 
-boot();
+/* ---------------- route ribbon ---------------- */
+function drawRibbon(est) {
+  const track = $('rbTrack');
+  const stops = Object.entries(SERVICES[0].stops).map(([code, t]) => ({ code, t: T(t) }));
+  const first = T(SERVICES[0].dep), last = T(SERVICES[0].stops.NDLS);
+  track.innerHTML = '<div class="rb-line"></div>';
+  stops.forEach((s) => {
+    const left = ((s.t - first) / (last - first)) * 100;
+    const el = document.createElement('div');
+    el.className = 'rb-st';
+    el.style.left = `${left}%`;
+    el.innerHTML = `<b>${s.code}</b>`;
+    track.appendChild(el);
+  });
+  const frac = clamp((state.now - first) / (last - first), 0, 1);
+  const train = document.createElement('div');
+  train.className = 'rb-train';
+  train.style.left = `${frac * 100}%`;
+  track.appendChild(train);
+  $('rbMeta').textContent = `${SERVICES[0].name} · ${hhmm(state.now)} · ${Math.round(frac * 100)}% of the run`;
+}
+
+/* ---------------- clock ---------------- */
+function start() {
+  if (state.timer) return;
+  state.running = true;
+  $('play').classList.add('on');
+  $('play').textContent = '❚❚ Pause';
+  state.timer = setInterval(() => tick(), 700);
+}
+function stop() {
+  clearInterval(state.timer);
+  state.timer = null;
+  state.running = false;
+  $('play').classList.remove('on');
+  $('play').textContent = '▶ Run the clock';
+}
+
+/* ---------------- boot ---------------- */
+document.querySelectorAll('#scenarios button').forEach((b) => {
+  b.addEventListener('click', () => reset(b.dataset.sc));
+});
+$('play').addEventListener('click', () => (state.running ? stop() : start()));
+$('step').addEventListener('click', () => { for (let i = 0; i < 5; i++) tick(); });
+$('cut').addEventListener('click', () => { state.feed.cut(15); });
+
+$('pRisk').textContent = `${Math.round(POLICY.riskThreshold * 100)}%`;
+$('pAct').textContent = `${POLICY.minActionMinutes}`;
+$('pConf').textContent = `${Math.round(POLICY.minConfidence * 100)}%`;
+$('journeyLine').textContent = `${SERVICES[0].name} → ${SERVICES[1].name} · change at ${STATIONS[JOURNEY.station].name}`;
+$('footRight').textContent = `change ${JOURNEY.pf1}→${JOURNEY.pf2} at Kota = ${change} min`;
+
+window.addEventListener('resize', () => {
+  const feed = state.feed;
+  const est = estimate(feed, JOURNEY);
+  const p = pMiss(est.eta, est.sigma, deadline);
+  drawTimeline(est, p, 'clear');
+});
+
+reset('tight');
