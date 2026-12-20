@@ -6,6 +6,8 @@ Two trains, one connection, and a system that has to decide when to interrupt yo
 
 ![Fog Mode, connection risk](docs/screenshot-connection.png)
 
+<p align="center"><img src="docs/screenshot-phone.png" width="300" alt="Fog Mode on a phone"></p>
+
 You enter both legs of a journey. Fog Mode watches the first leg's running status, works out how long the change actually takes at your interchange, and decides whether the connection is at risk — and when an alert is worth sending while the updates are patchy.
 
 ## The hard part, and where it lives
@@ -51,7 +53,9 @@ There is also a **Cut updates 15 min** button, so a judge can starve the feed at
 - **Cut updates 15 min** starves the feed at any moment. The page says so in words at the top, and the confidence gate starts refusing.
 - **Start the walk** ends the forecast and starts counting the nine minutes across the footbridge against the deadline.
 - **Re-plan** changes the connection, your platform and the next train's platform, and recomputes the walk time, the deadline and the alternatives.
-- **Ask** answers questions from the live state, not from a prompt: whether you still make it, what the next service gets you in Delhi, the platform change, how long you have. It has no road, taxi or flight data and says so instead of inventing an answer. `window.fogFacts()` returns the same numbers a language model would need if one is put in front of it later.
+- **The alert itself** appears on the page the moment it fires, in the words `services/connection/watcher.py` hands to SNS, built from the same fields: arrival, deadline, chance of a miss, and the next three services. What the page shows is what a phone would receive.
+- **Every journey is a link.** `#SWR-1-6` opens Swaraj Express with a platform 1 to 6 change, so a specific case can be sent to a judge instead of described.
+- **Ask** answers questions from the live state, not from a prompt: whether you still make it, what the next service gets you in Delhi, the platform change, how long you have. It has no road, taxi or flight data and says so instead of inventing an answer, and it answers "is this a real train?" before anyone has to ask twice. `window.fogFacts()` returns the same numbers a language model would need if one is put in front of it later.
 
 The fog is not decoration: it thickens with the miss probability, so the scene gets harder to see through exactly as the connection gets worse.
 
