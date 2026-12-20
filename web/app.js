@@ -257,7 +257,7 @@ function render(est, p, d) {
     const nxt = s.next.slice(0, 3).map((x) => `${x.name} ${x.dep}`).join(', ');
     $('push').hidden = false;
     $('pushWhen').textContent = `${hhmm(s.at)} · now`;
-    $('pushSub').textContent = `Fog Mode: connection at risk (${STATIONS[JOURNEY.station].name})`;
+    $('pushSub').lastElementChild.textContent = `Fog Mode: connection at risk (${STATIONS[JOURNEY.station].name})`;
     $('pushBody').textContent =
       `Connection at risk: ${run().name} arrives ${hhmm(s.est.eta)}, you need to be on the platform by ` +
       `${hhmm(s.deadline)} for the ${leg2().name}. Chance you miss it: ${Math.round(s.p * 100)}%. ` +
