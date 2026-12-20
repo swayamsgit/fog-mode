@@ -1,0 +1,63 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Fog Mode, the same two functions, deployable with the AWS SAM CLI.
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 20
+    MemorySize: 512
+
+Resources:
+  CorridorCache:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: fogmode-corridor-cache
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: routeKey
+          AttributeType: S
+      KeySchema:
+        - AttributeName: routeKey
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+
+  RiskApi:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../services/risk_api
+      Handler: handler.handler
+      Environment:
+        Variables:
+          CACHE_TABLE: !Ref CorridorCache
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref CorridorCache
+      Events:
+        Risk:
+          Type: HttpApi
+          Properties:
+            Path: /risk
+            Method: GET
+
+  Advisor:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../services/advisor
+      Handler: handler.handler
+      Timeout: 30
+      Environment:
+        Variables:
+          FOGMODE_MODEL: offline
+      Events:
+        Advise:
+          Type: HttpApi
+          Properties:
+            Path: /advise
+            Method: POST
+
+Outputs:
+  ApiUrl:
+    Value: !Sub 'https://${ServerlessHttpApi}.execute-api.${AWS::Region}.amazonaws.com'

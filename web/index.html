@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fog Mode — fog risk along your corridor, hour by hour</title>
+<meta name="description" content="Pick a highway corridor and a departure time. Fog Mode shows where radiation fog closes in along the route, hour by hour, and the one departure that clears it.">
+<meta name="theme-color" content="#04070d">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="mark" aria-hidden="true"></span><span class="wordmark">FOG MODE</span></div>
+  <div class="tagline">Radiation fog along a corridor, hour by hour</div>
+  <div class="feed" id="feed"><span class="pulse" aria-hidden="true"></span><span id="feedText">connecting to forecast feed</span></div>
+</header>
+
+<main>
+  <section class="panel">
+    <div class="field">
+      <label for="routeSelect">Corridor</label>
+      <select id="routeSelect"></select>
+    </div>
+
+    <div class="field">
+      <div class="row"><label for="depart">Departure</label><button id="play" class="ghost" aria-label="Play through the night">▶</button></div>
+      <input id="depart" type="range" min="0" max="20" value="0" step="1">
+      <div class="rangeval"><span id="departTime">--:--</span><span id="departDay"></span></div>
+    </div>
+
+    <div class="card leaveby">
+      <div class="k">Leave by</div>
+      <div class="v" id="leaveBy">–</div>
+      <div class="s" id="leaveBySub">–</div>
+    </div>
+
+    <div class="verdict" id="verdictCard">
+      <div class="vrisk"><span id="riskNum">–</span><span class="pct">%</span></div>
+      <div class="vband" id="riskBand">reading the corridor</div>
+      <div class="vnote" id="riskNote">Pulling the forecast.</div>
+    </div>
+
+    <div class="card bulletin">
+      <div class="k">Bulletin vs corridor</div>
+      <div class="brow"><span class="bl">District, one value</span><b id="bDistrict">–</b></div>
+      <div class="brow"><span class="bl">Corridor, worst point</span><b id="bCorridor">–</b></div>
+      <div class="s" id="bGap">–</div>
+    </div>
+
+    <div class="card drivers">
+      <div class="k">Drivers at the worst point</div>
+      <div class="grid">
+        <div><b id="dSpread">–</b><small>dew point spread °C</small></div>
+        <div><b id="dWind">–</b><small>wind km/h</small></div>
+        <div><b id="dCloud">–</b><small>cloud cover %</small></div>
+        <div><b id="dVis">–</b><small>est. visibility</small></div>
+      </div>
+    </div>
+
+    <button id="share" class="share">Share this night</button>
+  </section>
+
+  <section class="stage">
+    <div id="map"></div>
+    <div class="fog" id="fog" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div class="legend">
+      <span style="--c:#38bdf8">clear</span>
+      <span style="--c:#5eead4">mist</span>
+      <span style="--c:#fcd34d">fog</span>
+      <span style="--c:#fb7185">dense</span>
+      <span style="--c:#ef4444">severe</span>
+    </div>
+    <div class="hud" id="hud"><span id="hudRoute"></span><span id="hudMeta"></span></div>
+  </section>
+</main>
+
+<footer class="strip-wrap">
+  <div class="strip-head">
+    <span>Corridor strip · kilometres down, hours across</span>
+    <span class="strip-sub" id="stripSub"></span>
+  </div>
+  <canvas id="strip"></canvas>
+</footer>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

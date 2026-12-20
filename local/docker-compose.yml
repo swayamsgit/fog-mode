@@ -1,0 +1,44 @@
+# Everything the API needs, on your machine, with no AWS account:
+#   docker compose up
+#   curl localhost:9000/2015-03-31/functions/function/invocations -d '{"rawPath":"/risk",...}'
+#
+# dynamodb-local   the DynamoDB that the Lambda caches into (DYNAMODB_ENDPOINT points at it)
+# localstack       DynamoDB, Lambda, API Gateway and S3, for `cdklocal deploy`
+# risk-api         the same container image Lambda runs, with the Runtime Interface Emulator
+services:
+  dynamodb-local:
+    image: amazon/dynamodb-local:latest
+    command: ['-jar', 'DynamoDBLocal.jar', '-inMemory', '-sharedDb']
+    ports:
+      - '8000:8000'
+
+  localstack:
+    image: localstack/localstack:latest
+    environment:
+      SERVICES: dynamodb,lambda,apigateway,s3,cloudformation,iam,logs
+      DEBUG: '0'
+    ports:
+      - '4566:4566'
+    volumes:
+      - '/var/run/docker.sock:/var/run/docker.sock'
+
+  risk-api:
+    build: ../services/risk_api
+    ports:
+      - '9000:8080'
+    environment:
+      CACHE_TABLE: fogmode-corridor-cache
+      DYNAMODB_ENDPOINT: http://dynamodb-local:8000
+      AWS_REGION: ap-south-1
+      AWS_DEFAULT_REGION: ap-south-1
+      AWS_ACCESS_KEY_ID: local
+      AWS_SECRET_ACCESS_KEY: local
+    depends_on:
+      - dynamodb-local
+
+  advisor:
+    build: ../services/advisor
+    ports:
+      - '9001:8080'
+    environment:
+      FOGMODE_MODEL: offline
