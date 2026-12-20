@@ -317,6 +317,9 @@ function answer(q, f) {
   if (!n0 && /miss|next|after|later|instead|what do i do|now/.test(t)) {
     return `This is the last connection tonight: ${f.missed}. ${none} What I can still tell you: the platform walk is <b>${f.walk} min</b> and the deadline is <b>${f.deadline}</b>.`;
   }
+  if (/real|live|simulat|actual|api|source|where.*(data|number)|true|fake/.test(t)) {
+    return `Simulated, and labelled as simulated on the page. The delays come from a scripted feed over the real Konkan and Golden Temple timetables, not from Indian Railways, because there is no free live running-status API. The estimator takes <code>{lastUpdate, updates[]}</code> and does not care where that comes from, so the feed is the one piece a real source would replace. The policy, the gates, the confidence and the alert are the real thing.`;
+  }
   if (/fly|flight|plane|air|bus|coach/.test(t)) {
     const tail = n0 ? `the next is <b>${n0.name} ${n0.dep}</b> reaching New Delhi <b>${n0.delhi}</b>` : 'and there is no later service tonight';
     return `No flight or road data in this build, so I will not pretend to compare them. In the data I do have: ${f.leg2} leaves ${f.station} at <b>${f.departure}</b>, ${tail}.`;
@@ -362,7 +365,7 @@ function ask(q) {
   if (!lastFacts) return;
   const out = $('answer');
   out.hidden = false;
-  out.innerHTML = `${answer(q, lastFacts)}<span class="src">answered from the live feed · simulated</span>`;
+  out.innerHTML = `${answer(q, lastFacts)}<span class="src">answered from the current state · simulated feed</span>`;
 }
 $('askBtn').addEventListener('click', () => ask($('askIn').value));
 $('askIn').addEventListener('keydown', (e) => { if (e.key === 'Enter') ask($('askIn').value); });
