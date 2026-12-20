@@ -123,7 +123,7 @@ function tick(silent = false) {
 
   if (d.alert) {
     state.lastAlertAt = state.now;
-    state.alertShown = { at: state.now, p, est, next: nextServices(mins(leg2().dep)) };
+    state.alertShown = { at: state.now, p, est, deadline: deadlineAt, next: nextServices(mins(leg2().dep)) };
   }
 
   if (!silent) {
@@ -252,8 +252,19 @@ function render(est, p, d) {
   if (state.alertShown) {
     $('alertTag').hidden = false;
     $('alertAt').textContent = hhmm(state.alertShown.at);
+    // the same words services/connection/watcher.py hands to SNS, built from the same fields
+    const s = state.alertShown;
+    const nxt = s.next.slice(0, 3).map((x) => `${x.name} ${x.dep}`).join(', ');
+    $('push').hidden = false;
+    $('pushWhen').textContent = `${hhmm(s.at)} · now`;
+    $('pushSub').textContent = `Fog Mode: connection at risk (${STATIONS[JOURNEY.station].name})`;
+    $('pushBody').textContent =
+      `Connection at risk: ${run().name} arrives ${hhmm(s.est.eta)}, you need to be on the platform by ` +
+      `${hhmm(s.deadline)} for the ${leg2().name}. Chance you miss it: ${Math.round(s.p * 100)}%. ` +
+      `Next services from ${STATIONS[JOURNEY.station].name}: ${nxt}`;
   } else {
     $('alertTag').hidden = true;
+    $('push').hidden = true;
   }
 
   const quiet = est.staleMin >= 12 && !state.walking;

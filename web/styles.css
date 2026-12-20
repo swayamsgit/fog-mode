@@ -124,6 +124,18 @@ h1{margin-top:24px;font-size:24px;font-weight:400;letter-spacing:-.005em;color:#
 
 /* ---- the arrival, as the largest object on the page ---- */
 .hero{display:flex;align-items:flex-end;gap:52px;margin-top:10px}
+.push{margin-left:auto;align-self:flex-end;width:min(352px,30vw);padding:14px 16px 12px;border-radius:15px;
+  background:linear-gradient(160deg,rgba(24,33,44,.92),rgba(12,18,26,.94));
+  border:1px solid rgba(160,190,215,.16);box-shadow:0 26px 60px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.06);
+  backdrop-filter:blur(9px);animation:pushIn .6s cubic-bezier(.2,.7,.2,1) both}
+.push[hidden]{display:none}
+@keyframes pushIn{from{opacity:0;transform:translateY(14px) scale(.985)}to{opacity:1;transform:none}}
+.pushTop{display:flex;justify-content:space-between;align-items:center;font-family:var(--mono);font-size:9px;
+  letter-spacing:.18em;text-transform:uppercase;color:var(--cold3)}
+.pushApp{color:var(--warm2)}
+.pushSub{margin-top:9px;font-size:13.5px;font-weight:500;color:#eef4f9;letter-spacing:-.01em}
+.pushBody{margin-top:6px;font-size:12.5px;line-height:1.52;color:var(--cold2)}
+.pushFoot{margin-top:10px;font-family:var(--mono);font-size:8.5px;letter-spacing:.15em;text-transform:uppercase;color:var(--cold4)}
 .big{font-size:clamp(112px,12.4vw,196px);line-height:.76;font-weight:200;letter-spacing:-.045em;color:#f4f8fb;
   text-shadow:0 0 90px rgba(120,180,230,.32);font-variant-numeric:tabular-nums;white-space:nowrap}
 .big small{font-size:.29em;color:var(--warm);letter-spacing:-.01em;font-weight:300}
@@ -242,6 +254,7 @@ select:focus{outline:none;border-color:rgba(255,180,92,.5)}
   .tick span{font-size:9px;letter-spacing:.1em}
   .tick b{display:none}
   .hero{flex-direction:column;align-items:flex-start;gap:10px;margin-top:10px}
+  .push{margin:6px 0 0;width:100%;align-self:stretch}
   .big{font-size:84px}
   .copy{max-width:none;padding-bottom:0}
   .msg{font-size:14.5px;line-height:1.6}
