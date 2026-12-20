@@ -208,12 +208,15 @@ function render(est, p, d) {
     if (!el) return;
     const parts = String(g.v).split(' / ');
     const note = g.k === 'dedupe' ? `window ${POLICY.dedupeMinutes} min` : parts[1] ? `gate ${parts[1]}` : '';
+    // the tick that sends the alert has not yet recorded it, so say so on that tick
+    const justSent = g.k === 'dedupe' && state.lastAlertAt === state.now;
+    if (justSent) parts[0] = 'just sent';
     const v = el.querySelector('.v'), t = el.querySelector('.t');
     if (v.textContent !== parts[0]) v.textContent = parts[0];
     if (t.textContent !== note) t.textContent = note;
     const was = el.classList.contains('on');
-    el.classList.toggle('on', g.ok);
-    if (was !== g.ok) {
+    el.classList.toggle('on', justSent ? false : g.ok);
+    if (was !== (justSent ? false : g.ok)) {
       el.classList.remove('bump');
       void el.offsetWidth;
       el.classList.add('bump');
