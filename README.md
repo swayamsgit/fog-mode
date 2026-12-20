@@ -51,6 +51,23 @@ There is also a **Cut updates 15 min** button, so a judge can starve the feed at
 - **Real: the model and the policy.** The estimator, the platform-change model, the probability, the five gates and the dedupe are the actual decision path the product uses. Nothing on the page is a picture of a decision; it is the decision.
 - **Real: the interchange geography.** Kota, Vadodara, Ratlam, Mathura and New Delhi, with platform counts that set the walk times.
 
+## Does it hold up? The numbers
+
+`tests/robustness.mjs` drives the real decision path, not a mock of it, over **660 generated update streams** of 150 ticks each, across eleven families of bad feed: no update at all, long gaps and stale stamps, out-of-order arrivals, nonsense values, timestamps in the future, a delay that jumps and recovers, a feed flapping around the threshold, an unknown platform, a cancelled first leg, zero slack, and a journey whose times are already in the past.
+
+| | |
+| --- | --- |
+| Streams | 660 |
+| Alerts fired | 474 |
+| Alerts under a gate | 0 |
+| Double alerts inside dedupe | 0 |
+| NaN in arrival, sigma or probability | 0 |
+| Crashes or thrown errors | 0 |
+
+Every alert passed all five gates first: risk over 55%, more than 12 minutes left to act, confidence over 45%, risk sustained for two ticks, and nothing inside the 20 minute dedupe window. Full per-family table in [`docs/robustness.md`](docs/robustness.md); run it with `node tests/robustness.mjs`.
+
+The unflattering part, kept in the table rather than smoothed out: a flapping feed produces about 2.5 alerts per run and a zero-slack journey about 2. Both are correctly at risk, but the alert rate is a product decision, and the dedupe window is the only thing standing between a user and a notification every twenty minutes on a bad night. Tuning that window against real data is the next real piece of work.
+
 ## Running it
 
 ```bash
