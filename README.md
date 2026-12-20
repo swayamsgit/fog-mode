@@ -44,6 +44,17 @@ Three scenarios replay the same journey against a deliberately degraded feed:
 
 There is also a **Cut updates 15 min** button, so a judge can starve the feed at any moment and watch the policy change its mind.
 
+## What you can do on the page
+
+- **Run the clock** and watch it decide. The train moves down the line, the projected arrival is recomputed every tick, and the position, the remaining time and the fog all come out of the same estimate: when the estimate shifts, they shift with it.
+- **Three scenarios** replay the same journey against a clean feed, a late train, and a feed with holes in it.
+- **Cut updates 15 min** starves the feed at any moment. The page says so in words at the top, and the confidence gate starts refusing.
+- **Start the walk** ends the forecast and starts counting the nine minutes across the footbridge against the deadline.
+- **Re-plan** changes the connection, your platform and the next train's platform, and recomputes the walk time, the deadline and the alternatives.
+- **Ask** answers questions from the live state, not from a prompt: whether you still make it, what the next service gets you in Delhi, the platform change, how long you have. It has no road, taxi or flight data and says so instead of inventing an answer. `window.fogFacts()` returns the same numbers a language model would need if one is put in front of it later.
+
+The fog is not decoration: it thickens with the miss probability, so the scene gets harder to see through exactly as the connection gets worse.
+
 ## What is real, and what is simulated
 
 - **Simulated: the running-status feed.** There is no free live Indian Railways running-status API. The feed here is a delay process with a patchy update stream, and the product says so in the header chip, in the footer, and in this file. No live railway data is claimed anywhere.
