@@ -153,7 +153,8 @@ function drawTimeline(est, p, level) {
   // grid
   ctx.font = '9.5px ui-monospace,monospace';
   ctx.textAlign = 'center';
-  for (let t = Math.ceil(t0 / 15) * 15; t <= t1; t += 15) {
+  const stepMin = W < 560 ? 45 : 15;
+  for (let t = Math.ceil(t0 / stepMin) * stepMin; t <= t1; t += stepMin) {
     const px = x(t);
     ctx.strokeStyle = 'rgba(20,40,56,.9)';
     ctx.beginPath(); ctx.moveTo(px, 12); ctx.lineTo(px, baseY); ctx.stroke();
@@ -203,8 +204,9 @@ function drawTimeline(est, p, level) {
     ctx.fillText(label, x(t) + 5, y);
   };
   line(state.now, 'rgba(233,242,250,.55)', 'now', [3, 3], 22);
-  line(deadlineAt, 'rgba(252,211,77,.9)', `on platform by ${hhmm(deadlineAt)}`, [], 22);
-  line(JOURNEY.leg2Dep, 'rgba(251,113,133,.95)', `Golden Temple Mail ${hhmm(JOURNEY.leg2Dep)}`, [], 34);
+  const narrow = W < 700;
+  line(deadlineAt, 'rgba(252,211,77,.9)', narrow ? `platform ${hhmm(deadlineAt)}` : `on platform by ${hhmm(deadlineAt)}`, [], 22);
+  line(JOURNEY.leg2Dep, 'rgba(251,113,133,.95)', narrow ? `train ${hhmm(JOURNEY.leg2Dep)}` : `Golden Temple Mail ${hhmm(JOURNEY.leg2Dep)}`, [], 34);
 
   // change block
   ctx.fillStyle = 'rgba(252,211,77,.12)';
