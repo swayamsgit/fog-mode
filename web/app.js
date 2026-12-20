@@ -125,6 +125,12 @@ const LEVEL_COPY = {
   risk: 'Walk now, or sleep on the platform.',
   gone: 'The connection is gone. Here is what is left.',
 };
+function swap(el) {
+  el.classList.remove('swap');
+  void el.offsetWidth;
+  el.classList.add('swap');
+}
+
 const GATE_NAMES = { risk: 'Risk', 'time to act': 'Time to act', confidence: 'Confidence', sustained: 'Sustained', dedupe: 'Dedupe' };
 
 function render(est, p, d) {
@@ -133,8 +139,9 @@ function render(est, p, d) {
   $('routeMeta').textContent = `${run().name} · ${STATIONS[JOURNEY.station].name}`;
 
   const arr = hhmm(est.eta);
-  $('arrHH').textContent = arr.slice(0, 2);
-  $('arrMM').textContent = `:${arr.slice(3)}`;
+  const hh = arr.slice(0, 2), mm = `:${arr.slice(3)}`;
+  if ($('arrHH').textContent !== hh) { $('arrHH').textContent = hh; swap($('arrHH')); }
+  if ($('arrMM').textContent !== mm) { $('arrMM').textContent = mm; swap($('arrMM')); }
   $('big').classList.toggle('risk', level === 'risk' || level === 'gone');
 
   $('headline').textContent = state.walking
@@ -156,6 +163,13 @@ function render(est, p, d) {
 
   const running = d.gates.find((g) => g.k === 'service running');
   const delay = Number.isFinite(est.projectedDelay) ? Math.round(est.projectedDelay) : null;
+  // where the train is: the clock minus how late it is. When the estimate shifts, the position
+  // and the remaining time shift with it, because all three come out of the same number.
+  const behind = Number.isFinite(est.projectedDelay) ? est.projectedDelay : 0;
+  const posTime = state.now - behind;
+  const toGo = Math.round(est.eta - state.now);
+  const leftLabel = est.blind ? 'no position yet'
+    : toGo > 0 ? `${toGo} min to ${STATIONS[JOURNEY.station].name}` : `at ${STATIONS[JOURNEY.station].name}`;
   $('leg1').innerHTML = `<b>${run().name}</b> ` +
     (running && !running.ok ? '<span class="cancel">cancelled</span>'
       : delay === null ? '<span class="run">no update</span>' : `<span class="run">running +${delay} min</span>`) +
@@ -163,23 +177,27 @@ function render(est, p, d) {
   $('leg2').innerHTML = `<b>${leg2().name}</b> departs ${hhmm(JOURNEY.leg2Dep)}`;
   $('change').innerHTML = `change at <b>${STATIONS[JOURNEY.station].name}</b>, platform ${JOURNEY.pf1} → ${JOURNEY.pf2}, ${changeMin} min`;
 
-  // where the train is: the clock minus how late it is. When the estimate shifts, the
-  // position shifts with it, because both come out of the same number.
-  const behind = Number.isFinite(est.projectedDelay) ? est.projectedDelay : 0;
-  const posTime = state.now - behind;
   $('train').style.left = `${runFrac(posTime) * 100}%`;
-  const toGo = Math.round(est.eta - state.now);
-  const leftLabel = est.blind ? 'no position yet' : toGo > 0 ? `${toGo} min to ${STATIONS[JOURNEY.station].name}` : `at ${STATIONS[JOURNEY.station].name}`;
+  // the fog is the data: it thickens as the connection gets worse
+  document.documentElement.style.setProperty('--fog', (Math.max(0, Math.min(1, p))).toFixed(3));
 
-  $('gatesRow').innerHTML = d.gates
-    .filter((g) => g.k !== 'service running')
-    .map((g) => {
-      const parts = String(g.v).split(' / ');
-      const val = parts[0], thr = parts[1];
-      const note = g.k === 'dedupe' ? `window ${POLICY.dedupeMinutes} min` : thr ? `gate ${thr}` : '';
-      return `<div class="gate ${g.ok ? 'on' : ''}"><div class="n">${GATE_NAMES[g.k] || g.k}</div>` +
-        `<div class="v">${val}</div><div class="t">${note}</div></div>`;
-    }).join('');
+  d.gates.filter((g) => g.k !== 'service running').forEach((g) => {
+    const el = document.querySelector(`.gate[data-k="${g.k}"]`);
+    if (!el) return;
+    const parts = String(g.v).split(' / ');
+    const note = g.k === 'dedupe' ? `window ${POLICY.dedupeMinutes} min` : parts[1] ? `gate ${parts[1]}` : '';
+    const v = el.querySelector('.v'), t = el.querySelector('.t');
+    if (v.textContent !== parts[0]) v.textContent = parts[0];
+    if (t.textContent !== note) t.textContent = note;
+    const was = el.classList.contains('on');
+    el.classList.toggle('on', g.ok);
+    if (was !== g.ok) {
+      el.classList.remove('bump');
+      void el.offsetWidth;
+      el.classList.add('bump');
+      setTimeout(() => el.classList.remove('bump'), 650);
+    }
+  });
 
   const t0 = JOURNEY.leg1Arr - 25, t1 = JOURNEY.leg2Dep + 35;
   const pos = (t) => Math.max(0, Math.min(100, ((t - t0) / (t1 - t0)) * 100));
@@ -229,12 +247,86 @@ function render(est, p, d) {
   ).join('');
   $('logCount').textContent = `${state.log.length}`;
 
+  lastFacts = facts(est, p, d);
+  window.fogFacts = () => lastFacts;
+  window.fogAnswer = (q) => answer(q, lastFacts);
+
   if (state.lastLevel && state.lastLevel !== level) {
     const h = $('headline');
     if (h.animate) h.animate([{ opacity: .2, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 480, easing: 'cubic-bezier(.2,.7,.2,1)' });
   }
   state.lastLevel = level;
 }
+
+/* ---------------------------------------------------------------- the assistant
+   Answers are composed from the live journey state, not from a prompt: the same estimate,
+   the same gates, the same next-services list the page is showing. Every number in an answer
+   is a number already on the screen. A language model can sit in front of this later by
+   choosing the intent; it must not invent the facts, which is why facts() is the only input. */
+function facts(est, p, d) {
+  const alts = nextServices(mins(leg2().dep), 3).map((s) => ({
+    name: s.name, dep: s.dep, delhi: s.stops.NDLS,
+    gap: fmtGap(mins(s.stops.NDLS) - mins(leg2().stops.NDLS)),
+  }));
+  return {
+    station: STATIONS[JOURNEY.station].name,
+    arrival: hhmm(est.eta), spread: Math.round(est.sigma), confidence: Math.round(est.confidence * 100),
+    deadline: hhmm(deadlineAt), departure: hhmm(JOURNEY.leg2Dep), leg2: leg2().name,
+    platformFrom: JOURNEY.pf1, platformTo: JOURNEY.pf2, walk: changeMin,
+    minutesToAct: Math.round(Math.max(0, d.minutesToDeadline)), miss: Math.round(p * 100),
+    level: d.level, heldBy: d.gates.filter((g) => !g.ok).map((g) => `${g.k} ${g.v}`),
+    stale: est.staleMin, blind: !!est.blind, walking: !!state.walking,
+    next: alts, missed: `${leg2().name} ${hhmm(JOURNEY.leg2Dep)}`,
+  };
+}
+
+function answer(q, f) {
+  const t = String(q || '').toLowerCase();
+  const yes = f.miss < 50;
+  if (/fly|flight|plane|air|bus|coach/.test(t)) {
+    return `No flight or road data in this build, so I will not pretend to compare them. In the data I do have: ${f.leg2} leaves ${f.station} at <b>${f.departure}</b>, the next is <b>${f.next[0].name} ${f.next[0].dep}</b> reaching New Delhi <b>${f.next[0].delhi}</b>.`;
+  }
+  if (/cab|taxi|uber|ola|drive|road/.test(t)) {
+    return `No road or taxi data in this build, so I will not guess at one. What I can tell you: the platform walk is <b>${f.walk} min</b>, you have to be on platform ${f.platformTo} by <b>${f.deadline}</b>, and you have <b>${f.minutesToAct} min</b> to act.`;
+  }
+  if (/miss|next|after|later|instead/.test(t)) {
+    return `If you miss ${f.missed}, the next from ${f.station} is <b>${f.next[0].name} ${f.next[0].dep}</b>, New Delhi <b>${f.next[0].delhi}</b>, ${f.next[0].gap} later than ${f.leg2}. After that: ${f.next.slice(1).map((s) => `${s.name} ${s.dep} · Delhi ${s.delhi} (${s.gap})`).join(', ')}.`;
+  }
+  if (/make|catch|still|will i/.test(t)) {
+    return yes
+      ? `Yes, on this reading: <b>${f.miss}%</b> chance you miss it. The train is due <b>${f.arrival}</b> ± ${f.spread} min, the walk is <b>${f.walk} min</b>, so be on platform ${f.platformTo} by <b>${f.deadline}</b>. You have <b>${f.minutesToAct} min</b> to act.`
+      : `Probably not: <b>${f.miss}%</b> of the arrival lands after the deadline. Due <b>${f.arrival}</b> ± ${f.spread}, walk <b>${f.walk} min</b>, on platform ${f.platformTo} by <b>${f.deadline}</b>. You have <b>${f.minutesToAct} min</b> to act. Next service: <b>${f.next[0].name} ${f.next[0].dep}</b>.`;
+  }
+  if (/how long|time left|minutes/.test(t)) {
+    return `You have <b>${f.minutesToAct} min</b> before you have to be on platform ${f.platformTo}, and the train leaves at <b>${f.departure}</b>.`;
+  }
+  if (/platform|station|change|walk/.test(t)) {
+    return `You change at <b>${f.station}</b>, platform ${f.platformFrom} to ${f.platformTo}, which takes <b>${f.walk} min</b> here. Be on ${f.platformTo} by <b>${f.deadline}</b>.`;
+  }
+  if (/why|risk|confiden|stale|sure/.test(t)) {
+    const held = f.heldBy.length
+      ? `What is holding it: ${f.heldBy.map((h) => h.replace(' / ', ' against ')).join('; ')}.`
+      : 'Nothing is holding it back.';
+    return `<b>${f.miss}%</b> miss, confidence <b>${f.confidence}%</b>, last update ${f.blind ? 'never' : `${f.stale} min ago`}. ${held}`;
+  }
+  if (/what do i do|now|help/.test(t)) {
+    return f.miss >= POLICY.riskThreshold
+      ? `Move: <b>${f.minutesToAct} min</b> to be on platform ${f.platformTo} by ${f.deadline}. If you miss it, ${f.next[0].name} at ${f.next[0].dep} gets you to Delhi at ${f.next[0].delhi}.`
+      : `Stay put for now: <b>${f.minutesToAct} min</b> of slack, and the reading is ${f.miss}% miss. Re-check at ${hhmm(state.now + Math.max(1, Math.round(f.minutesToAct / 3)))}.`;
+  }
+  return `I can answer four things about this connection: whether you still make it, what is next if you miss it, the platform change here, and how long you have. I cannot see roads, taxis or other stations in this build, so I will not invent them.`;
+}
+
+let lastFacts = null;
+function ask(q) {
+  if (!lastFacts) return;
+  const out = $('answer');
+  out.hidden = false;
+  out.innerHTML = `${answer(q, lastFacts)}<span class="src">answered from the live feed · simulated</span>`;
+}
+$('askBtn').addEventListener('click', () => ask($('askIn').value));
+$('askIn').addEventListener('keydown', (e) => { if (e.key === 'Enter') ask($('askIn').value); });
+document.querySelectorAll('.ask .q').forEach((b) => b.addEventListener('click', () => { $('askIn').value = b.dataset.q; ask(b.dataset.q); }));
 
 /* ---------------------------------------------------------------- controls */
 function start() {
@@ -271,4 +363,7 @@ for (let i = 1; i <= STATIONS[JOURNEY.station].platforms; i++) { pf1.add(new Opt
 pf1.value = JOURNEY.pf1; pf2.value = JOURNEY.pf2;
 
 buildRoute();
+$('gatesRow').innerHTML = ['risk', 'time to act', 'confidence', 'sustained', 'dedupe']
+  .map((k) => `<div class="gate" data-k="${k}"><div class="n">${GATE_NAMES[k]}</div><div class="v">—</div><div class="t"></div></div>`)
+  .join('');
 reset('tight');

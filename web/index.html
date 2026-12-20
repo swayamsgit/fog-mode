@@ -12,6 +12,7 @@
 <body>
 <div class="scene" aria-hidden="true"></div>
 <div class="fog" aria-hidden="true"></div>
+<div class="fogBanks" id="fogBanks" aria-hidden="true"><i></i><i></i><i></i></div>
 
 <div class="wrap">
   <div class="top">
@@ -33,6 +34,7 @@
 
   <div class="route" id="route">
     <div class="frost" aria-hidden="true"></div>
+    <div class="haze" aria-hidden="true"></div>
     <div class="rail"></div>
     <div class="ticks" id="ticks"></div>
     <div class="train" id="train"></div>
@@ -82,6 +84,18 @@
       <summary>Decision log <b id="logCount">0</b></summary>
       <ol id="log"></ol>
     </details>
+  </div>
+
+  <div class="ask">
+    <span class="askK">Ask</span>
+    <input id="askIn" type="text" placeholder="what do I do now?" autocomplete="off" spellcheck="false">
+    <button id="askBtn" class="btn">Answer</button>
+    <span class="askChips">
+      <button class="btn q" data-q="Can I still make it?">can I still make it?</button>
+      <button class="btn q" data-q="What if I miss it?">what if I miss it?</button>
+      <button class="btn q" data-q="Would a cab be faster?">would a cab be faster?</button>
+    </span>
+    <div class="answer" id="answer" hidden></div>
   </div>
 
   <div class="legal">Simulated feed · sample timetable · not live railway data</div>
