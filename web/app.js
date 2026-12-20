@@ -64,6 +64,7 @@ function reset(scenario = state.scenario) {
   state.alertShown = null;
   state.lastLevel = null;
   state.walking = null;
+  state.lastPosTime = 0;
   $('alertTag').hidden = true;
   $('walk').classList.remove('on');
   $('walk').textContent = 'Start the walk';
@@ -83,6 +84,7 @@ function replan() {
 }
 
 function tick(silent = false) {
+  if (state.now > JOURNEY.leg2Dep + 40) { stop(); return; }
   const feed = state.feed.step();
   state.now += 1;
 
@@ -166,7 +168,8 @@ function render(est, p, d) {
   // where the train is: the clock minus how late it is. When the estimate shifts, the position
   // and the remaining time shift with it, because all three come out of the same number.
   const behind = Number.isFinite(est.projectedDelay) ? est.projectedDelay : 0;
-  const posTime = state.now - behind;
+  const posTime = Math.max(state.lastPosTime || 0, state.now - behind);
+  state.lastPosTime = posTime;
   const toGo = Math.round(est.eta - state.now);
   const leftLabel = est.blind ? 'no position yet'
     : toGo > 0 ? `${toGo} min to ${STATIONS[JOURNEY.station].name}` : `at ${STATIONS[JOURNEY.station].name}`;
@@ -310,6 +313,9 @@ function answer(q, f) {
     return `<b>${f.miss}%</b> miss, confidence <b>${f.confidence}%</b>, last update ${f.blind ? 'never' : `${f.stale} min ago`}. ${held}`;
   }
   if (/what do i do|now|help/.test(t)) {
+    if (f.minutesToAct <= 0) {
+      return `Too late for the platform: ${f.leg2} went at <b>${f.departure}</b> and the deadline was ${f.deadline}. Next is <b>${f.next[0].name} ${f.next[0].dep}</b>, New Delhi <b>${f.next[0].delhi}</b>, ${f.next[0].gap} later.`;
+    }
     return f.miss >= POLICY.riskThreshold
       ? `Move: <b>${f.minutesToAct} min</b> to be on platform ${f.platformTo} by ${f.deadline}. If you miss it, ${f.next[0].name} at ${f.next[0].dep} gets you to Delhi at ${f.next[0].delhi}.`
       : `Stay put for now: <b>${f.minutesToAct} min</b> of slack, and the reading is ${f.miss}% miss. Re-check at ${hhmm(state.now + Math.max(1, Math.round(f.minutesToAct / 3)))}.`;
