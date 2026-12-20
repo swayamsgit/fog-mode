@@ -8,5 +8,7 @@ new FogModeStack(app, 'FogModeStack', {
     account: process.env.CDK_DEFAULT_ACCOUNT,
     region: process.env.CDK_DEFAULT_REGION ?? 'ap-south-1',
   },
-  description: 'Fog Mode: corridor fog risk API, advisor agent and static site',
+  description: 'Fog Mode: the always-on connection watcher (EventBridge, Lambda, DynamoDB, SNS)',
+  // cdk deploy -c alertEmail=you@example.com subscribes a real address to the alert topic.
+  alertEmail: app.node.tryGetContext('alertEmail'),
 });

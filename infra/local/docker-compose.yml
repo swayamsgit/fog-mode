@@ -1,0 +1,34 @@
+# The same stack in emulators, for anyone with Docker. Nothing here touches real AWS.
+#
+#   docker compose -f infra/local/docker-compose.yml up -d
+#   python infra/local/create_tables.py --endpoint http://localhost:4566
+#   npx cdklocal deploy            # the CDK stack, into LocalStack
+#
+# localstack   EventBridge, Lambda, DynamoDB, SNS and API Gateway, for `cdklocal deploy`
+# dynamodb-local  a second, lighter DynamoDB if you only want to run the functions in process
+# feed         the scripted running-status feed the watcher polls
+services:
+  localstack:
+    image: localstack/localstack:latest
+    environment:
+      SERVICES: events,lambda,dynamodb,sns,sqs,apigateway,s3,cloudformation,iam,logs
+      DEBUG: '0'
+    ports:
+      - '4566:4566'
+    volumes:
+      - '/var/run/docker.sock:/var/run/docker.sock'
+
+  dynamodb-local:
+    image: amazon/dynamodb-local:latest
+    command: ['-jar', 'DynamoDBLocal.jar', '-inMemory', '-sharedDb']
+    ports:
+      - '8000:8000'
+
+  feed:
+    image: python:3.12-slim
+    working_dir: /app
+    command: ['python', 'feed.py', '--port', '8090']
+    volumes:
+      - './:/app:ro'
+    ports:
+      - '8090:8090'
