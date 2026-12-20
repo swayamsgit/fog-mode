@@ -26,9 +26,21 @@ body{margin:0;background:var(--ink);color:var(--txt);font-family:"Inter",system-
 .clock{font-family:var(--mono);font-size:13px;letter-spacing:.06em;color:#dff0fb;min-width:52px;text-align:right}
 
 main{display:grid;grid-template-columns:minmax(0,1fr) 372px;min-height:0}
-.stage{position:relative;display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;min-width:0;border-right:1px solid var(--line)}
+.stage{position:relative;display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;min-width:0;border-right:1px solid var(--line)}
+.gates-row{display:flex;gap:8px;padding:0 26px 12px;flex-wrap:wrap;align-content:flex-start;align-items:flex-start}
+.gchip{display:flex;align-items:baseline;gap:7px;border:1px solid var(--line2);border-radius:4px;padding:5px 9px;
+  font-family:var(--mono);font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim2);transition:border-color .4s,color .4s}
+.gchip b{font-size:10px}
+.gchip i{font-style:normal;color:var(--dim);letter-spacing:0;text-transform:none}
+.gchip.ok{border-color:#1d4a3c;color:#7cf0b8}
+.gchip.ok i{color:#a7e8cf}
+.gchip.no{border-color:#4a2130;color:#fb7185}
+.gchip.no i{color:#f0a8b3}
+.hero .v{transition:color .45s}
+.hero.flip .v{animation:flip .5s ease}
+@keyframes flip{0%{opacity:.25;transform:translateY(8px) scale(.985)}100%{opacity:1;transform:none}}
 
-.hero{padding:20px 26px 14px}
+.hero{padding:20px 26px 10px}
 .hero .k{font-size:9.5px;letter-spacing:.28em;text-transform:uppercase;color:var(--dim2)}
 .hero .v{font-size:clamp(56px,7vw,92px);line-height:.9;font-weight:300;letter-spacing:-.045em;margin-top:8px;
   transition:color .5s;color:#eaf7ff}
@@ -102,6 +114,7 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 372px;min-height:0}
 .log li.alert b{color:#fb7185}
 #logCount{color:var(--dim2);font-family:var(--mono);letter-spacing:0;text-transform:none;margin-left:4px}
 .policy p{margin:0;font-size:11px;line-height:1.6;color:var(--dim)}
+.policy .tested{margin-top:8px;color:#7cf0b8;font-family:var(--mono);font-size:9.5px;line-height:1.5}
 .p-rule{margin-top:9px;font-family:var(--mono);font-size:9.5px;color:var(--dim2);letter-spacing:.04em}
 .p-rule b{color:var(--txt);font-weight:500}
 
@@ -114,7 +127,9 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 372px;min-height:0}
   .chip{margin-left:0}
   .clock{margin-left:auto}
   main{grid-template-columns:1fr}
-  .stage{border-right:0;grid-template-rows:auto 300px auto auto}
+  .stage{border-right:0;grid-template-rows:auto auto 320px auto}
+  .gates-row{padding:0 14px 10px;gap:6px}
+  .gchip{font-size:8.5px;padding:4px 7px}
   .hero{padding:14px}
   .hero .v{font-size:56px}
   .timeline{padding:0 14px 6px}

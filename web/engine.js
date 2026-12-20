@@ -41,7 +41,11 @@ export { hhmm, mins };
 // the platform pair: same platform costs nothing, a footbridge crossing costs the most.
 export function changeTime(stationCode, fromPf, toPf) {
   const st = STATIONS[stationCode];
-  if (!st) return 10;
+  if (!st) return 12;
+  // an unknown platform is not a zero change: assume the worst pair and say so
+  if (!Number.isFinite(+fromPf) || !Number.isFinite(+toPf) || +fromPf < 1 || +toPf < 1) {
+    return Math.round(st.change * 1.6);
+  }
   const gap = Math.abs(fromPf - toPf);
   if (gap === 0) return Math.round(st.change * 0.25);
   const crossing = fromPf <= 3 && toPf >= 4 ? 1 : 0; // island block to the far side
@@ -52,12 +56,24 @@ export function changeTime(stationCode, fromPf, toPf) {
 // ---------------------------------------------------------------- the feed simulator
 // A delay process plus a patchy update stream. `gapAt` makes updates stop for a window, which
 // is the case the alert policy has to survive.
+const finite = (x, d = 0) => (Number.isFinite(x) ? x : d);
+
+// An update is only usable if it has a delay and a timestamp that is not in the future.
+// Out-of-order and nonsense updates are dropped; a future stamp is clamped and flagged.
+export function sanitiseUpdate(u, tick) {
+  if (!u || !Number.isFinite(u.delay) || !Number.isFinite(u.at)) return null;
+  if (u.delay < 0 || u.delay > 720) return null;
+  if (u.at > tick) return { delay: u.delay, at: tick, skew: u.at - tick };
+  return { delay: u.delay, at: u.at, skew: 0 };
+}
+
 export function makeFeed(scenario) {
   const base = { delay: 0, trend: 0, lastUpdate: null, updates: [], tick: 0 };
   const cfg = {
     comfortable: { start: 1, drift: 0, noise: 0.15, jump: 0.0, every: [3, 6], gapAt: null },
     tight: { start: 18, drift: 0.05, noise: 1.0, jump: 0.02, every: [3, 6], gapAt: null },
     patchy: { start: 12, drift: 0.06, noise: 1.4, jump: 0.02, every: [4, 8], gapAt: [30, 60] },
+    garbage: { start: 14, drift: 0.04, noise: 1.0, jump: 0.03, every: [5, 12], gapAt: [20, 34], garbage: true },
   }[scenario] || {};
 
   let next = 0;
@@ -73,7 +89,22 @@ export function makeFeed(scenario) {
     const forced = state.gapUntil && state.tick <= state.gapUntil;
     const inGap = forced || (cfg.gapAt && state.tick >= cfg.gapAt[0] && state.tick <= cfg.gapAt[1]);
     if (!inGap && state.tick >= next) {
-      state.lastUpdate = { at: state.tick, delay: Math.round(state.delay * 10) / 10 };
+      const raw = { at: state.tick, delay: Math.round(state.delay * 10) / 10 };
+      if (cfg.garbage) {
+        // out-of-order, future-stamped and plain nonsense updates, the way a bad feed behaves
+        const roll = Math.random();
+        if (roll < 0.25) raw.at = state.tick - 6 - Math.random() * 10;      // stale re-delivery
+        else if (roll < 0.4) raw.at = state.tick + 5 + Math.random() * 20;  // timestamp in the future
+        else if (roll < 0.5) raw.delay = NaN;                               // missing value
+        else if (roll < 0.58) raw.delay = -12;                              // impossible
+      }
+      const clean = sanitiseUpdate(raw, state.tick);
+      if (!clean) { next = state.tick + cfg.every[0] + Math.random() * (cfg.every[1] - cfg.every[0]); return state; }
+      if (state.lastUpdate && clean.at < state.lastUpdate.at) {             // older than what we have: drop
+        next = state.tick + cfg.every[0] + Math.random() * (cfg.every[1] - cfg.every[0]);
+        return state;
+      }
+      state.lastUpdate = { at: clean.at, delay: clean.delay };
       state.updates.push({ ...state.lastUpdate });
       const recent = state.updates.slice(-4);
       state.trend = recent.length > 1
@@ -92,21 +123,22 @@ export function makeFeed(scenario) {
 // constant: it grows with the age of the last update, with how jumpy the recent updates have
 // been, and it never drops below the timetable's own resolution.
 export function estimate(feed, journey) {
-  const sched = journey.leg1Arr;
-  if (!feed.lastUpdate) {
-    return { eta: sched + 6, sigma: 26, staleMin: 99, confidence: 0.1, updates: 0 };
+  const sched = finite(journey.leg1Arr, 0);
+  if (!feed || !feed.lastUpdate) {
+    // never heard anything: say so with a wide range rather than a confident guess
+    return { eta: sched + 8, sigma: 28, staleMin: 999, confidence: 0.05, updates: 0, blind: true };
   }
-  const stale = feed.tick - feed.lastUpdate.at;
+  const stale = Math.max(0, feed.tick - feed.lastUpdate.at);
   const remaining = clamp((journey.leg1Arr - feed.tick) / 60, 0, 1); // how much of leg one is left
   const minutesLeft = Math.max(0, journey.leg1Arr - feed.tick);
   const projected = clamp(feed.lastUpdate.delay + feed.trend * minutesLeft, 0, feed.lastUpdate.delay + 12);
   const dispersion = feed.updates.length > 1
     ? Math.max(...feed.updates.slice(-5).map((u) => Math.abs(u.delay - feed.lastUpdate.delay)))
     : 2;
-  const sigma = clamp(2.5 + stale * 0.85 + dispersion * 0.45, 2.5, 30);
-  const confidence = clamp(1 / (1 + stale / 12), 0.05, 1);
+  const sigma = clamp(finite(2.5 + stale * 0.85 + dispersion * 0.45, 12), 2.5, 30);
+  const confidence = clamp(finite(1 / (1 + stale / 12), 0.05), 0.05, 1);
   return {
-    eta: sched + projected,
+    eta: sched + finite(projected, 8),
     sigma,
     staleMin: stale,
     confidence,
@@ -117,7 +149,9 @@ export function estimate(feed, journey) {
 
 export function pMiss(eta, sigma, deadline) {
   // normal CDF without a stats dependency
-  const z = (deadline - eta) / sigma;
+  if (!Number.isFinite(eta) || !Number.isFinite(deadline)) return 0.5;
+  const s = Number.isFinite(sigma) && sigma > 0.1 ? sigma : 0.1;
+  const z = (deadline - eta) / s;
   const t = 1 / (1 + 0.2316419 * Math.abs(z));
   const d = 0.3989423 * Math.exp((-z * z) / 2);
   const p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
@@ -141,10 +175,11 @@ export const POLICY = {
   dedupeMinutes: 20,
 };
 
-export function decide({ p, eta, sigma, deadline, now, confidence, streak, lastAlertAt }) {
-  const minutesToDeadline = deadline - now;
+export function decide({ p, eta, sigma, deadline, now, confidence, streak, lastAlertAt, cancelled = false }) {
+  const minutesToDeadline = finite(deadline, 0) - finite(now, 0);
   const reasons = [];
   // ordered by what a person actually needs to hear first
+  if (cancelled) reasons.unshift('the first leg is cancelled, so there is no connection to save');
   if (confidence < POLICY.minConfidence) reasons.push(`data too stale to alarm on: confidence ${(confidence * 100).toFixed(0)}%`);
   if (lastAlertAt !== null && now - lastAlertAt < POLICY.dedupeMinutes) reasons.push(`already alerted ${Math.round(now - lastAlertAt)} min ago`);
   if (p < POLICY.riskThreshold) reasons.push(`risk ${(p * 100).toFixed(0)}% under the ${Math.round(POLICY.riskThreshold * 100)}% threshold`);
@@ -152,6 +187,7 @@ export function decide({ p, eta, sigma, deadline, now, confidence, streak, lastA
   if (streak < POLICY.sustainedTicks) reasons.push('first reading, waiting for the next one');
 
   const gates = [
+    { k: 'service running', ok: !cancelled, v: cancelled ? 'cancelled' : 'running' },
     { k: 'risk', ok: p >= POLICY.riskThreshold, v: `${(p * 100).toFixed(0)}% / ${Math.round(POLICY.riskThreshold * 100)}%` },
     { k: 'time to act', ok: minutesToDeadline >= POLICY.minActionMinutes, v: `${Math.round(Math.max(0, minutesToDeadline))} / ${POLICY.minActionMinutes} min` },
     { k: 'confidence', ok: confidence >= POLICY.minConfidence, v: `${(confidence * 100).toFixed(0)}% / ${Math.round(POLICY.minConfidence * 100)}%` },

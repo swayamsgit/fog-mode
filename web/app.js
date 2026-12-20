@@ -92,6 +92,13 @@ function render(est, p, d) {
   $('clock').textContent = hhmm(state.now);
   $('feedText').textContent = state.scenario === 'patchy' ? 'simulated feed · gaps' : 'simulated feed';
 
+  if (state.lastLevel && state.lastLevel !== level) {
+    const hero = document.querySelector('.hero');
+    hero.classList.remove('flip');
+    void hero.offsetWidth;
+    hero.classList.add('flip');
+  }
+  state.lastLevel = level;
   const verdict = p >= 0.75 ? `${Math.round(p * 100)}%` : labels[level];
   $('verdict').textContent = verdict;
   $('verdict').style.color = colors[level];
@@ -110,8 +117,8 @@ function render(est, p, d) {
   $('mAct').textContent = `${Math.round(Math.max(0, d.minutesToDeadline))}`;
   $('mStreak').textContent = `${state.streak}`;
 
-  $('gates').innerHTML = d.gates.map((g) =>
-    `<div class="gate ${g.ok ? 'ok' : 'no'}"><b>${g.ok ? '✓' : '✕'}</b><span>${g.k}</span><i>${g.v}</i></div>`
+  $('gatesRow').innerHTML = d.gates.map((g) =>
+    `<div class="gchip ${g.ok ? 'ok' : 'no'}"><b>${g.ok ? '✓' : '✕'}</b>${g.k}<i>${g.v}</i></div>`
   ).join('');
 
   const why = $('why');
@@ -137,7 +144,6 @@ function render(est, p, d) {
   }
 
   drawTimeline(est, p, level);
-  drawRibbon(est);
 }
 
 /* ---------------- timeline canvas ---------------- */
@@ -196,6 +202,9 @@ function drawTimeline(est, p, level) {
   mg.addColorStop(1, 'rgba(239,68,68,0)');
   ctx.fillStyle = mg;
   ctx.fillRect(x(zoneStart), 12, x(t1) - x(zoneStart), baseY - 12);
+  ctx.fillStyle = 'rgba(251,113,133,.55)';
+  ctx.textAlign = 'left';
+  ctx.fillText('you miss the connection in here', x(zoneStart) + 8, 64);
 
   // lines: now, deadline, departure
   const line = (t, color, label, dash = [], y = 22) => {
@@ -221,6 +230,33 @@ function drawTimeline(est, p, level) {
   ctx.beginPath(); ctx.arc(x(est.eta), baseY - density(est.eta) * scale, 3.5, 0, Math.PI * 2); ctx.fill();
   ctx.textAlign = 'center'; ctx.fillStyle = '#eaf7ff';
   ctx.fillText(hhmm(est.eta), x(est.eta), baseY - density(est.eta) * scale - 9);
+
+  // stations along the top, on the same time axis as the distribution
+  ctx.textAlign = 'center';
+  Object.entries(SERVICES[0].stops).forEach(([code, t]) => {
+    const px = x(T(t));
+    if (px < 30 || px > W - 20) return;
+    ctx.strokeStyle = 'rgba(142,230,255,.18)';
+    ctx.beginPath(); ctx.moveTo(px, 10); ctx.lineTo(px, baseY); ctx.stroke();
+    ctx.fillStyle = 'rgba(142,230,255,.55)';
+    ctx.fillText(code, px, 9);
+  });
+
+  // the train, on the same axis
+  const trainX = x(state.now);
+  ctx.strokeStyle = 'rgba(142,230,255,.35)';
+  ctx.beginPath(); ctx.moveTo(trainX, baseY); ctx.lineTo(trainX, baseY - 16); ctx.stroke();
+  ctx.fillStyle = '#8ee6ff';
+  ctx.beginPath(); ctx.arc(trainX, baseY - 16, 4, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(142,230,255,.55)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.arc(trainX, baseY - 16, 9, 0, Math.PI * 2); ctx.stroke();
+
+  // the number the decision turns on
+  ctx.textAlign = 'left';
+  ctx.fillStyle = level === 'clear' ? 'rgba(94,234,212,.95)' : 'rgba(251,113,133,.95)';
+  ctx.font = '600 15px ui-monospace,monospace';
+  ctx.fillText(`P(miss) ${(p * 100).toFixed(0)}%`, x(deadlineAt) + 6, baseY - 44);
+  ctx.font = '9.5px ui-monospace,monospace';
 
   // alternatives
   ctx.textAlign = 'center';
