@@ -5,38 +5,45 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fog Mode — will you make the connection?</title>
 <meta name="description" content="Two trains, one connection. Fog Mode watches the first leg, models how long the change actually takes at your interchange, and decides when an alert is worth sending while the updates are patchy.">
-<meta name="theme-color" content="#010306">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%23010306'/%3E%3Ccircle cx='16' cy='16' r='7' fill='none' stroke='%238ee6ff' stroke-width='2'/%3E%3C/svg%3E">
+<meta name="theme-color" content="#05080b">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2305080b'/%3E%3Cpath d='M4 20h24' stroke='%23a8cddd' stroke-width='2'/%3E%3Ccircle cx='11' cy='20' r='3' fill='%23e2a05e'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+<canvas id="fog" aria-hidden="true"></canvas>
 <div class="grain" aria-hidden="true"></div>
-<div class="glow" aria-hidden="true"></div>
 
-<header class="top">
+<header class="bar">
   <div class="brand">Fog Mode</div>
-  <div class="journey" id="journeyLine">Rajdhani Express → Golden Temple Mail · Kota</div>
-  <div class="chip" id="feedChip"><i></i><span id="feedText">simulated feed</span></div>
+  <div class="route" id="journeyLine">Rajdhani Express → Golden Temple Mail · change at Kota</div>
+  <div class="feed" id="feedChip"><i></i><span id="feedText">simulated feed</span></div>
   <div class="clock" id="clock">--:--</div>
 </header>
 
 <main>
   <section class="stage">
     <div class="hero">
-      <div class="k" id="verdictK">Connection</div>
-      <div class="v" id="verdict">—</div>
-      <div class="s" id="verdictSub">—</div>
+      <div class="hero-l">
+        <div class="k" id="verdictK">Connection risk</div>
+        <h1 class="v" id="verdict">—</h1>
+        <p class="s" id="verdictSub">—</p>
+      </div>
+      <div class="hero-r">
+        <div class="big"><b id="pMiss">—</b><em>chance you miss it</em></div>
+        <div class="note">on the platform by <b id="deadlineTxt">--:--</b></div>
+        <div class="note dim">next train <b id="depTxt">--:--</b></div>
+      </div>
     </div>
 
-    <div class="gates-row" id="gatesRow"></div>
-
-    <div class="timeline">
+    <div class="line-wrap">
       <div class="tl-head">
-        <span>Connection timeline · arrival distribution against the departure</span>
+        <span>The line, the hour you have to be on the platform, and where the arrival could land</span>
         <span id="tlHint">simulated</span>
       </div>
       <canvas id="canvas"></canvas>
     </div>
+
+    <div class="gates" id="gatesRow"></div>
 
     <div class="controls">
       <div class="scenarios" id="scenarios">
@@ -44,33 +51,31 @@
         <button data-sc="tight">Running late</button>
         <button data-sc="patchy">Patchy updates</button>
       </div>
-      <button id="play" class="play">▶ Run the clock</button>
+      <button id="play" class="play">Run the clock</button>
       <button id="cut" class="step">Cut updates 15 min</button>
       <button id="step" class="step">+5 min</button>
     </div>
   </section>
 
-  <aside class="side">
-    <div class="card setup">
+  <aside class="rail">
+    <section class="blk">
       <div class="c-k">Your journey</div>
-      <label class="f"><span>Leg 1 arrives</span><b id="fLeg1">Rajdhani Express · Kota 01:05</b></label>
-      <label class="f"><span>Connection</span>
-        <select id="fLeg2"></select>
-      </label>
+      <div class="row"><span>Leg 1 arrives</span><b id="fLeg1">Rajdhani Express · Kota 01:05</b></div>
+      <label class="f"><span>Connection</span><select id="fLeg2"></select></label>
       <div class="f-pair">
         <label class="f"><span>Your platform</span><select id="fPf1"></select></label>
         <label class="f"><span>Next train</span><select id="fPf2"></select></label>
         <button id="fApply" class="step">Re-plan</button>
       </div>
-    </div>
+    </section>
 
-    <div class="card alert" id="alertCard" hidden>
+    <section class="blk alert" id="alertCard" hidden>
       <div class="a-k">Alert sent</div>
       <div class="a-t" id="alertText">—</div>
       <div class="a-next" id="alertNext"></div>
-    </div>
+    </section>
 
-    <div class="card why">
+    <section class="blk">
       <div class="c-k">Why now, or why not</div>
       <ul id="why"></ul>
       <div class="metrics">
@@ -81,19 +86,19 @@
         <div><b id="mAct">—</b><span>min to act</span></div>
         <div><b id="mStreak">—</b><span>streak</span></div>
       </div>
-    </div>
+    </section>
 
-    <div class="card log">
+    <section class="blk log">
       <div class="c-k">Decision log <span id="logCount"></span></div>
       <ol id="log"></ol>
-    </div>
+    </section>
 
-    <div class="card policy">
+    <section class="blk">
       <div class="c-k">The policy</div>
       <p>An alert only fires when the connection is probably gone, there is still time to act, the data is good enough to trust, the reading has held for two evaluations, and nothing was sent in the last 20 minutes.</p>
       <p class="tested">Checked against 660 generated update streams, 11 kinds of degraded feed: 474 alerts, none under a gate, none double sent.</p>
       <div class="p-rule"><b id="pRisk">—</b> risk threshold · <b id="pAct">—</b> min to act · <b id="pConf">—</b> confidence floor</div>
-    </div>
+    </section>
   </aside>
 </main>
 
