@@ -59,13 +59,35 @@ There is also a **Cut updates 15 min** button, so a judge can starve the feed at
 
 The fog is not decoration: it thickens with the miss probability, so the scene gets harder to see through exactly as the connection gets worse.
 
+
+
+
+
 ## What is real, and what is simulated
 
 - **Simulated: the running-status feed.** There is no free live Indian Railways running-status API. The feed here is a delay process with a patchy update stream, and the product says so in the header chip, in the footer, and in this file. No live railway data is claimed anywhere.
 - **Simulated: the timetable.** Train names and station codes are real services on the Mumbai–Delhi corridor; the times are sample timetable data, not an authoritative timetable.
 - **Real: the model and the policy.** The estimator, the platform-change model, the probability, the five gates and the dedupe are the actual decision path the product uses. Nothing on the page is a picture of a decision; it is the decision.
 - **Real: the interchange geography.** Kota, Vadodara, Ratlam, Mathura and New Delhi, with platform counts that set the walk times.
+## Running it
 
+```bash
+python3 -m http.server 8080 --directory web
+```
+
+Open `localhost:8080`. No keys, no backend, no build step.
+
+The two things worth running yourself:
+
+```bash
+node tests/robustness.mjs                 # 660 update streams through the real decision path
+cd infra && make install && make demo     # the always-on half, locally, with no AWS account
+```
+
+The first prints the table below. The second stands up DynamoDB, SNS and an SQS subscriber with moto, registers a journey, fires 80 one-minute ticks, and reads the alerts back off the queue, so "the alert was sent" is a delivered message rather than a log line.
+## AWS wiring
+
+The page decides risk while the tab is open. The always-on half is in `services/connection` and `infra/`: an EventBridge rule every minute, a Lambda that evaluates every watched journey against the same policy, DynamoDB for journey state and the alert ledger that makes the dedupe work, and SNS for the alert. The server policy is the page's policy, checked rather than assumed: the same 660 update streams run through both implementations and every alert has to land on the same tick. There is no AWS account behind this project, so nothing is deployed to AWS. `python infra/local/demo.py` runs the whole path locally and the alerts arrive through the real SNS API. Details, commands, and what is and is not proven: [`docs/aws.md`](docs/aws.md).
 ## Does it hold up? The numbers
 
 `tests/robustness.mjs` drives the real decision path, not a mock of it, over **660 generated update streams** of 150 ticks each, across eleven families of bad feed: no update at all, long gaps and stale stamps, out-of-order arrivals, nonsense values, timestamps in the future, a delay that jumps and recovers, a feed flapping around the threshold, an unknown platform, a cancelled first leg, zero slack, and a journey whose times are already in the past.
@@ -82,19 +104,6 @@ The fog is not decoration: it thickens with the miss probability, so the scene g
 Every alert passed all five gates first: risk over 55%, more than 12 minutes left to act, confidence over 45%, risk sustained for two ticks, and nothing inside the 20 minute dedupe window. Full per-family table in [`docs/robustness.md`](docs/robustness.md); run it with `node tests/robustness.mjs`.
 
 The unflattering part, kept in the table rather than smoothed out: a flapping feed produces about 2.5 alerts per run and a zero-slack journey about 2. Both are correctly at risk, but the alert rate is a product decision, and the dedupe window is the only thing standing between a user and a notification every twenty minutes on a bad night. Tuning that window against real data is the next real piece of work.
-
-## Running it
-
-```bash
-python3 -m http.server 8080 --directory web
-```
-
-Open `localhost:8080`. No keys, no backend, no build step.
-
-## AWS wiring
-
-The page decides risk while the tab is open. The always-on half is in `services/connection` and `infra/`: an EventBridge rule every minute, a Lambda that evaluates every watched journey against the same policy, DynamoDB for journey state and the alert ledger that makes the dedupe work, and SNS for the alert. The server policy is the page's policy, checked rather than assumed: the same 660 update streams run through both implementations and every alert has to land on the same tick. There is no AWS account behind this project, so nothing is deployed to AWS. `python infra/local/demo.py` runs the whole path locally and the alerts arrive through the real SNS API. Details, commands, and what is and is not proven: [`docs/aws.md`](docs/aws.md).
-
 ## Next
 
 - Swap the simulator for a real feed the moment one is available: the estimator already takes `{lastUpdate: {at, delay}, updates[]}` and does not care where it comes from.
