@@ -73,6 +73,24 @@ function reset(scenario = state.scenario) {
   start();
 }
 
+// the journey lives in the URL, so a specific case can be opened directly or shared
+function writeHash() {
+  const h = `#${JOURNEY.leg2}-${JOURNEY.pf1}-${JOURNEY.pf2}`;
+  if (location.hash !== h) history.replaceState(null, '', h);
+}
+function readHash() {
+  const m = /^#([A-Z]{3})-(\d+)-(\d+)$/.exec(location.hash || '');
+  if (!m) return false;
+  const svc = SERVICES.find((x) => x.id === m[1] && x.from === JOURNEY.station);
+  const a1 = +m[2], a2 = +m[3];
+  const max = STATIONS[JOURNEY.station].platforms;
+  if (!svc || !(a1 >= 1 && a1 <= max) || !(a2 >= 1 && a2 <= max)) return false;
+  $('fLeg2').value = svc.id;
+  $('fPf1').value = String(a1);
+  $('fPf2').value = String(a2);
+  return true;
+}
+
 function replan() {
   JOURNEY.leg2 = $('fLeg2').value;
   JOURNEY.leg2Dep = T(leg2().dep);
@@ -80,6 +98,7 @@ function replan() {
   JOURNEY.pf2 = +$('fPf2').value;
   changeMin = changeTime(JOURNEY.station, JOURNEY.pf1, JOURNEY.pf2);
   deadlineAt = JOURNEY.leg2Dep - changeMin;
+  writeHash();
   reset(state.scenario);
 }
 
@@ -369,6 +388,7 @@ for (let i = 1; i <= STATIONS[JOURNEY.station].platforms; i++) { pf1.add(new Opt
 pf1.value = JOURNEY.pf1; pf2.value = JOURNEY.pf2;
 
 buildRoute();
+if (readHash()) replan();
 $('gatesRow').innerHTML = ['risk', 'time to act', 'confidence', 'sustained', 'dedupe']
   .map((k) => `<div class="gate" data-k="${k}"><div class="n">${GATE_NAMES[k]}</div><div class="v">—</div><div class="t"></div></div>`)
   .join('');
