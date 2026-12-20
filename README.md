@@ -78,7 +78,11 @@ Open `localhost:8080`. No keys, no backend, no build step.
 
 ## AWS wiring
 
-The product is designed around the AWS shape the brief names: an **EventBridge** rule ticks every minute, a **Lambda** evaluates each watched journey, **DynamoDB** holds journey state and the alert ledger that makes dedupe work, and **SNS** fans the alert out. `services/` and `infra/` in this repo still hold the previous corridor build and are being re-aimed at this product; until that lands, treat the deployed demo as the source of truth and the AWS directory as work in progress.
+The page decides risk while the tab is open. The stack in `infra/`, `services/connection/` and `sam/` keeps deciding after it closes: an **EventBridge** rule ticks every minute, a **Lambda** evaluates every watched journey against the same policy the page runs, **DynamoDB** holds the journey and the alert ledger that makes dedupe work, and **SNS** sends the one alert worth sending.
+
+`services/connection/policy.py` is a port of `web/engine.js`, not a second opinion: the same 660 seeded update streams run through both and every alert tick has to match, plus two full per-tick traces. Dedupe is a DynamoDB conditional write, so two concurrent ticks cannot both send.
+
+**Read [`docs/aws.md`](docs/aws.md)** for the architecture, the local demo (`make demo` stands up DynamoDB, SNS and an SQS subscriber with no AWS account and reads real alerts off the queue) and the tests. That document is the entry point for the cloud half of this entry.
 
 ## Next
 
