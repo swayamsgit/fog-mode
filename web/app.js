@@ -18,8 +18,21 @@ const state = {
   lastAlertAt: null, streak: 0, log: [], alertShown: null, tickCount: 0,
 };
 
-const change = changeTime(JOURNEY.station, JOURNEY.pf1, JOURNEY.pf2);
-const deadline = JOURNEY.leg2Dep - change;
+// recomputed whenever the journey is re-planned
+let changeMin = changeTime(JOURNEY.station, JOURNEY.pf1, JOURNEY.pf2);
+let deadlineAt = JOURNEY.leg2Dep - changeMin;
+
+function replan() {
+  JOURNEY.leg2 = $('fLeg2').value;
+  JOURNEY.leg2Dep = T(SERVICES.find((x) => x.id === JOURNEY.leg2).dep);
+  JOURNEY.pf1 = +$('fPf1').value;
+  JOURNEY.pf2 = +$('fPf2').value;
+  changeMin = changeTime(JOURNEY.station, JOURNEY.pf1, JOURNEY.pf2);
+  deadlineAt = JOURNEY.leg2Dep - changeMin;
+  $('journeyLine').textContent = `${SERVICES[0].name} → ${SERVICES.find((x) => x.id === JOURNEY.leg2).name} · change at ${STATIONS[JOURNEY.station].name}`;
+  $('footRight').textContent = `change ${JOURNEY.pf1}→${JOURNEY.pf2} at Kota = ${changeMin} min`;
+  reset(state.scenario);
+}
 
 function reset(scenario = state.scenario) {
   stop();
@@ -43,10 +56,10 @@ function tick(silent = false) {
   state.tickCount += 1;
 
   const est = estimate(feed, JOURNEY);
-  const p = pMiss(est.eta, est.sigma, deadline);
+  const p = pMiss(est.eta, est.sigma, deadlineAt);
   state.streak = p >= POLICY.riskThreshold ? state.streak + 1 : 0;
   const d = decide({
-    p, eta: est.eta, sigma: est.sigma, deadline, now: state.now,
+    p, eta: est.eta, sigma: est.sigma, deadline: deadlineAt, now: state.now,
     confidence: est.confidence, streak: state.streak, lastAlertAt: state.lastAlertAt,
   });
 
@@ -87,7 +100,7 @@ function render(est, p, d) {
   const arr = est.eta;
   $('verdictSub').innerHTML =
     `Rajdhani reaches Kota at <b>${hhmm(arr)}</b> ± ${est.sigma.toFixed(0)} min. ` +
-    `Changing platforms ${JOURNEY.pf1} to ${JOURNEY.pf2} there takes <b>${change} min</b>, so you have to be on the platform by <b>${hhmm(deadline)}</b>. ` +
+    `Changing platforms ${JOURNEY.pf1} to ${JOURNEY.pf2} there takes <b>${changeMin} min</b>, so you have to be on the platform by <b>${hhmm(deadlineAt)}</b>. ` +
     `Golden Temple Mail leaves at <b>${hhmm(JOURNEY.leg2Dep)}</b>. Chance you miss it: <b>${Math.round(p * 100)}%</b>.`;
 
   $('mEta').textContent = hhmm(arr);
@@ -172,7 +185,7 @@ function drawTimeline(est, p, level) {
   ctx.stroke();
 
   // miss zone: everything the arrival could land after the deadline
-  const zoneStart = Math.max(t0, deadline);
+  const zoneStart = Math.max(t0, deadlineAt);
   const mg = ctx.createLinearGradient(x(zoneStart), 0, x(t1), 0);
   mg.addColorStop(0, 'rgba(239,68,68,.16)');
   mg.addColorStop(1, 'rgba(239,68,68,0)');
@@ -190,12 +203,12 @@ function drawTimeline(est, p, level) {
     ctx.fillText(label, x(t) + 5, y);
   };
   line(state.now, 'rgba(233,242,250,.55)', 'now', [3, 3], 22);
-  line(deadline, 'rgba(252,211,77,.9)', `on platform by ${hhmm(deadline)}`, [], 22);
+  line(deadlineAt, 'rgba(252,211,77,.9)', `on platform by ${hhmm(deadlineAt)}`, [], 22);
   line(JOURNEY.leg2Dep, 'rgba(251,113,133,.95)', `Golden Temple Mail ${hhmm(JOURNEY.leg2Dep)}`, [], 34);
 
   // change block
   ctx.fillStyle = 'rgba(252,211,77,.12)';
-  ctx.fillRect(x(deadline), baseY - 6, x(JOURNEY.leg2Dep) - x(deadline), 6);
+  ctx.fillRect(x(deadlineAt), baseY - 6, x(JOURNEY.leg2Dep) - x(deadlineAt), 6);
 
   // expected arrival marker
   ctx.fillStyle = '#eaf7ff';
@@ -262,14 +275,22 @@ $('cut').addEventListener('click', () => { state.feed.cut(15); });
 $('pRisk').textContent = `${Math.round(POLICY.riskThreshold * 100)}%`;
 $('pAct').textContent = `${POLICY.minActionMinutes}`;
 $('pConf').textContent = `${Math.round(POLICY.minConfidence * 100)}%`;
-$('journeyLine').textContent = `${SERVICES[0].name} → ${SERVICES[1].name} · change at ${STATIONS[JOURNEY.station].name}`;
-$('footRight').textContent = `change ${JOURNEY.pf1}→${JOURNEY.pf2} at Kota = ${change} min`;
+$('journeyLine').textContent = `${SERVICES[0].name} → ${SERVICES.find((x) => x.id === JOURNEY.leg2).name} · change at ${STATIONS[JOURNEY.station].name}`;
+$('footRight').textContent = `change ${JOURNEY.pf1}→${JOURNEY.pf2} at Kota = ${changeMin} min`;
 
 window.addEventListener('resize', () => {
   const feed = state.feed;
   const est = estimate(feed, JOURNEY);
-  const p = pMiss(est.eta, est.sigma, deadline);
+  const p = pMiss(est.eta, est.sigma, deadlineAt);
   drawTimeline(est, p, 'clear');
 });
+
+const leg2Sel = $('fLeg2');
+SERVICES.filter((x) => x.from === JOURNEY.station).forEach((x) => leg2Sel.add(new Option(`${x.name} · ${x.dep}`, x.id)));
+leg2Sel.value = JOURNEY.leg2;
+const pf1 = $('fPf1'), pf2 = $('fPf2');
+for (let i = 1; i <= STATIONS[JOURNEY.station].platforms; i++) { pf1.add(new Option(`${i}`, i)); pf2.add(new Option(`${i}`, i)); }
+pf1.value = JOURNEY.pf1; pf2.value = JOURNEY.pf2;
+$('fApply').addEventListener('click', replan);
 
 reset('tight');
