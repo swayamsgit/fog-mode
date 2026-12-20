@@ -6,6 +6,8 @@ Fog risk along a north India highway corridor, hour by hour, and the one departu
 
 ![Fog Mode, Delhi to Ludhiana at 20:00](docs/screenshot-corridor.png)
 
+The screen is the corridor itself: the route is lit segment by segment with the risk at the hour you would reach it, the leave-by time sits over the terrain, and the strip along the bottom is the whole night in one frame. The share card has its own link, [fog-mode.pages.dev/#card](https://fog-mode.pages.dev/#card).
+
 Every winter the Indo-Gangetic plain loses mornings to radiation fog. The warning a driver gets is one number for a whole district. Fog Mode scores the corridor instead: it takes your route, samples it every 15 km, and asks what the air is doing at the hour you would actually reach each point. The result is a route that goes red where the fog sits, and a leave-by time that keeps you out of it.
 
 ## What it does
