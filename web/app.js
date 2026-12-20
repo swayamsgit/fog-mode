@@ -189,9 +189,10 @@ function drawStrip() {
 }
 
 /* ---------- render ---------- */
-function tweenRisk(target) {
+function tweenRisk(target, animate = true) {
   const el = $('riskNum');
   cancelAnimationFrame(state.tween);
+  if (!animate) { state.shownRisk = target; el.textContent = Math.round(target); return; }
   const from = state.shownRisk, start = performance.now(), dur = 420;
   const step = (now) => {
     const k = clamp((now - start) / dur, 0, 1);
@@ -214,7 +215,7 @@ function render(animate = true) {
     setTimeout(() => { heroEl.textContent = hm.format(w.t); heroEl.classList.remove('swap'); }, 180);
   } else heroEl.textContent = hm.format(w.t);
 
-  tweenRisk(c.risk);
+  tweenRisk(c.risk, animate);
   $('riskBand').textContent = b.label;
   $('riskBand').style.color = b.color;
   $('riskNum').style.color = b.color;
