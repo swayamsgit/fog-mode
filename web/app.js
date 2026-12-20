@@ -15,7 +15,7 @@ const JOURNEY = {
 
 const state = {
   scenario: 'tight', feed: null, now: 0, timer: null, running: false,
-  lastAlertAt: null, streak: 0, log: [], alertShown: null, tickCount: 0, lastLevel: null,
+  lastAlertAt: null, streak: 0, log: [], alertShown: null, tickCount: 0, lastLevel: null, walking: null,
 };
 
 // recomputed whenever the journey is re-planned
@@ -47,6 +47,9 @@ function reset(scenario = state.scenario) {
   state.alertShown = null;
   state.tickCount = 0;
   state.lastLevel = null;
+  state.walking = null;
+  $('walk').classList.remove('on');
+  $('walk').textContent = 'Start the walk';
   view.tx = null;
   $('alertCard').hidden = true;
   document.querySelectorAll('#scenarios button').forEach((b) => b.classList.toggle('on', b.dataset.sc === scenario));
@@ -59,7 +62,21 @@ function tick(silent = false) {
   state.now += 1;
   state.tickCount += 1;
 
-  const est = estimate(feed, JOURNEY);
+  let est = estimate(feed, JOURNEY);
+  if (state.walking) {
+    // off the train: the forecast is over, what is left is the walk you are doing
+    const arrived = state.walking.startedAt + changeMin;
+    const left = arrived - state.now;
+    est = {
+      eta: arrived,
+      sigma: left > 0 ? 1.2 : 0.4,
+      staleMin: 0,
+      confidence: 1,
+      updates: est.updates,
+      walking: true,
+      left,
+    };
+  }
   const p = pMiss(est.eta, est.sigma, deadlineAt);
   state.streak = p >= POLICY.riskThreshold ? state.streak + 1 : 0;
   const d = decide({
@@ -88,6 +105,11 @@ function tick(silent = false) {
 }
 
 /* ---------------------------------------------------------------- render */
+const fmtGap = (m) => {
+  const h = Math.floor(m / 60), mm = Math.round(m % 60);
+  return h ? `${h}h${mm ? ` ${mm}m` : ''}` : `${mm}m`;
+};
+
 const LEVEL_COLOR = { clear: '#dcecf4', watch: '#f2c092', risk: '#e2a05e', gone: '#d9584f' };
 const LEVEL_WORD = { clear: 'On time', watch: 'Watch', risk: 'At risk', gone: 'Connection gone' };
 
@@ -119,6 +141,20 @@ function render(est, p, d) {
     `The change from platform ${JOURNEY.pf1} to ${JOURNEY.pf2} takes <b>${changeMin} min</b>, so you have to be on ${JOURNEY.pf2} by <b>${hhmm(deadlineAt)}</b>. ` +
     `${leg2().name} leaves at <b>${hhmm(JOURNEY.leg2Dep)}</b>.`;
 
+  const staleCut = 12;
+  const quiet = est.staleMin >= staleCut && !state.walking;
+  $('banner').hidden = !quiet;
+  if (quiet) {
+    $('bannerText').textContent = est.staleMin >= 90
+      ? `nothing has come through for this train at all. The reading is a guess from the timetable, and the gates will not fire on it.`
+      : `for ${est.staleMin} min. The reading below is provisional, and confidence is down to ${Math.round(est.confidence * 100)}%.`;
+  }
+  if (state.walking) {
+    const left = Math.round(state.walking.startedAt + changeMin - state.now);
+    $('walk').classList.add('on');
+    $('walk').textContent = left > 0 ? `Walking · ${left} min left` : 'On the platform';
+  }
+
   $('mEta').textContent = hhmm(est.eta);
   $('mSigma').textContent = `±${est.sigma.toFixed(0)}`;
   $('mStale').textContent = est.staleMin >= 90 ? 'none' : `${est.staleMin} min`;
@@ -149,8 +185,13 @@ function render(est, p, d) {
     $('alertText').innerHTML =
       `At <b>${hhmm(a.at)}</b> the connection was <b>${Math.round(a.p * 100)}%</b> gone. ` +
       `You are still on the platform at ${STATIONS[JOURNEY.station].name}. Move now.`;
-    $('alertNext').innerHTML = 'Next services from Kota:<br>' + a.next
-      .map((s) => `<b>${s.dep}</b> ${s.name} → ${STATIONS[s.to].name}`).join('<br>');
+    const delhiNow = mins(leg2().stops.NDLS);
+    const first = a.next[0];
+    const cost = first ? mins(first.stops.NDLS) - delhiNow : 0;
+    $('alertNext').innerHTML =
+      (first ? `If you miss it you reach New Delhi at <b>${first.stops.NDLS}</b>, ${fmtGap(cost)} later than ${leg2().stops.NDLS}.<br>` : '') +
+      'Next services from Kota:<br>' + a.next
+        .map((s) => `<b>${s.dep}</b> ${s.name} · Delhi ${s.stops.NDLS} <i>+${fmtGap(mins(s.stops.NDLS) - delhiNow)}</i>`).join('<br>');
   }
 
   view.est = est; view.p = p; view.level = level;
@@ -417,6 +458,11 @@ document.querySelectorAll('#scenarios button').forEach((b) => {
 $('play').addEventListener('click', () => (state.running ? stop() : start()));
 $('step').addEventListener('click', () => { for (let i = 0; i < 5; i++) tick(); });
 $('cut').addEventListener('click', () => { state.feed.cut(15); });
+$('walk').addEventListener('click', () => {
+  if (state.walking) { state.walking = null; $('walk').classList.remove('on'); $('walk').textContent = 'Start the walk'; }
+  else state.walking = { startedAt: state.now };
+  tick();
+});
 
 $('pRisk').textContent = `${Math.round(POLICY.riskThreshold * 100)}%`;
 $('pAct').textContent = `${POLICY.minActionMinutes}`;
