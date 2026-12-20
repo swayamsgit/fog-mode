@@ -151,7 +151,14 @@ export function decide({ p, eta, sigma, deadline, now, confidence, streak, lastA
   if (minutesToDeadline < POLICY.minActionMinutes) reasons.push(`only ${Math.round(Math.max(0, minutesToDeadline))} min to act`);
   if (streak < POLICY.sustainedTicks) reasons.push('first reading, waiting for the next one');
 
-  const alert = reasons.length === 0;
+  const gates = [
+    { k: 'risk', ok: p >= POLICY.riskThreshold, v: `${(p * 100).toFixed(0)}% / ${Math.round(POLICY.riskThreshold * 100)}%` },
+    { k: 'time to act', ok: minutesToDeadline >= POLICY.minActionMinutes, v: `${Math.round(Math.max(0, minutesToDeadline))} / ${POLICY.minActionMinutes} min` },
+    { k: 'confidence', ok: confidence >= POLICY.minConfidence, v: `${(confidence * 100).toFixed(0)}% / ${Math.round(POLICY.minConfidence * 100)}%` },
+    { k: 'sustained', ok: streak >= POLICY.sustainedTicks, v: `${streak} / ${POLICY.sustainedTicks} reads` },
+    { k: 'dedupe', ok: !(lastAlertAt !== null && now - lastAlertAt < POLICY.dedupeMinutes), v: lastAlertAt === null ? 'no alert yet' : `${Math.round(now - lastAlertAt)} min ago` },
+  ];
+  const alert = gates.every((g) => g.ok);
   let level = 'clear';
   if (p >= 0.75) level = 'gone';
   else if (p >= 0.45) level = 'risk';
@@ -159,6 +166,7 @@ export function decide({ p, eta, sigma, deadline, now, confidence, streak, lastA
 
   return {
     alert,
+    gates,
     level,
     reasons: alert ? ['connection is probably gone, you can still act'] : reasons,
     minutesToDeadline,

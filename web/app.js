@@ -110,6 +110,10 @@ function render(est, p, d) {
   $('mAct').textContent = `${Math.round(Math.max(0, d.minutesToDeadline))}`;
   $('mStreak').textContent = `${state.streak}`;
 
+  $('gates').innerHTML = d.gates.map((g) =>
+    `<div class="gate ${g.ok ? 'ok' : 'no'}"><b>${g.ok ? '✓' : '✕'}</b><span>${g.k}</span><i>${g.v}</i></div>`
+  ).join('');
+
   const why = $('why');
   why.innerHTML = d.alert
     ? `<li class="ok">Alert sent: connection is probably gone and you can still act on it.</li>` +
